@@ -56,6 +56,8 @@ const enc = encodeURIComponent;
 
 export const api = {
   health: () => request<Health>('GET', '/health'),
+  /** Cómo está configurado el servidor: por ahora, el prefijo bajo el que sirve los triggers HTTP. */
+  server: () => request<{ hooksPrefix: string }>('GET', '/server'),
   /** El bundle de esos flujos (todos si no se dan), como texto estable para guardar tal cual. */
   exportBundle: async (flows: string[] = []): Promise<string> => {
     const res = await fetch(`${BASE}/bundle${flows.length ? `?flows=${enc(flows.join(','))}` : ''}`);

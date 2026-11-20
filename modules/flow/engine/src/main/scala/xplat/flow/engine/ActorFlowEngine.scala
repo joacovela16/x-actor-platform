@@ -35,14 +35,18 @@ final class ActorFlowEngine[F[_]] private (
     redactor: Redactor,
     actors: Ref[F, Map[String, ActorRef[F, Command]]],
     mutex: Semaphore[F],
-    val types: F[Types]
+    val types: F[Types],
+    transients: Ref[F, Map[String, Json]]
 )(implicit F: Async[F])
     extends FlowEngine[F] {
 
   /** What the nodes that call other flows use: it starts an instance and, if asked to, waits for it. */
   val runner: FlowRunner[F] = new FlowRunner[F] {
     def run(flowId: String, revision: Option[Int], inputs: Map[String, Json], wait: Boolean, caller: FlowRunner.Caller): F[FlowRunner.Result] =
-      start(flowId, revision, Json.fromFields(inputs), None, Origin.Subflow(caller.instanceId, caller.nodeId)).attempt.flatMap {
+      runWith(flowId, revision, inputs, Map.empty, wait, caller)
+
+    override def runWith(flowId: String, revision: Option[Int], inputs: Map[String, Json], transient: Map[String, Json], wait: Boolean, caller: FlowRunner.Caller): F[FlowRunner.Result] =
+      startWith(flowId, revision, Json.fromFields(inputs), Json.fromFields(transient), None, Origin.Subflow(caller.instanceId, caller.nodeId)).attempt.flatMap {
         case Left(error)       => F.pure(FlowRunner.Failed(error.getMessage))
         case Right(id) if !wait => F.pure(FlowRunner.Finished(Map.empty, Some(id)))
         case Right(id) =>
@@ -70,7 +74,7 @@ final class ActorFlowEngine[F[_]] private (
             case Some(ref) => F.pure(ref)
             case None =>
               for {
-                ref <- system.spawn[Command](id)(InstanceActor.behavior(id, persistence, registry, hub, index, redactor, config.nodeTimeout, types))
+                ref <- system.spawn[Command](id)(InstanceActor.behavior(id, persistence, registry, hub, index, redactor, config.nodeTimeout, types, Some(transients.get.map(_.getOrElse(id, Json.obj())))))
                 _ <- actors.update(_ + (id -> ref))
                 // If the instance was running when the process stopped, its nodes go on.
                 _ <- ref ! Resume
@@ -93,13 +97,22 @@ final class ActorFlowEngine[F[_]] private (
 
   // ---- the interface ----
 
-  def start(flowId: String, revision: Option[Int], inputs: Json, instanceId: Option[String], origin: Origin): F[InstanceId] =
+  def startWith(flowId: String, revision: Option[Int], inputs: Json, transient: Json, instanceId: Option[String], origin: Origin): F[InstanceId] =
     for {
       flow <- store.get(flowId, revision).flatMap(F.fromOption(_, FlowEngine.FlowNotFound(flowId, revision)))
+      _ <- F.raiseWhen(flow.ephemeral)(FlowEngine.NotDurable(flowId))
       id = instanceId.getOrElse(UUID.randomUUID().toString)
-      reply <- withActor(id)(_.ask[Either[String, Unit]](Start(flow, inputs, origin, _)))
-      _ <- F.fromEither(reply.left.map(FlowEngine.InvalidInputs(_)))
+      // Only what the flow declares, and only in memory: they are forgotten when the instance ends.
+      kept = transient.asObject.map(_.filterKeys(flow.transient.map(_.name).toSet)).filter(_.nonEmpty).map(Json.fromJsonObject)
+      _ <- kept.traverse_(t => transients.update(_.updated(id, t)))
+      reply <- withActor(id)(_.ask[Either[String, Unit]](Start(flow, inputs, origin, _))).onError { case _ => transients.update(_ - id) }
+      _ <- F.fromEither(reply.left.map(FlowEngine.InvalidInputs(_))).onError { case _ => transients.update(_ - id) }
+      _ <- kept.traverse_(_ => F.start(hub.stream(id).compile.drain.attempt >> transients.update(_ - id)))
     } yield id
+
+  def runEphemeral(flow: FlowDef, entry: String, state: Json, id: String): F[EphemeralRunner.Result] =
+    if (!flow.ephemeral) F.raiseError(FlowEngine.NotEphemeral(flow.id))
+    else types.flatMap(t => EphemeralRunner.run(id, EphemeralRunner.from(flow, entry), state, registry, redactor, t, config.nodeTimeout, config.requestTimeout))
 
   def status(id: InstanceId): F[Option[InstanceStatus]] =
     exists(id).flatMap {
@@ -172,7 +185,10 @@ object ActorFlowEngine {
     *   paths of the state whose values never reach the audit trail: they show as `***`. The secret fields of the configuration
     *   of the nodes are always hidden.
     */
-  final case class Config(nodeTimeout: FiniteDuration = 5.minutes, secretPaths: List[StatePath] = Nil)
+  /** @param requestTimeout
+    *   how long a run of an ephemeral flow may take, all of it.
+    */
+  final case class Config(nodeTimeout: FiniteDuration = 5.minutes, secretPaths: List[StatePath] = Nil, requestTimeout: FiniteDuration = 30.seconds)
 
   /** Starts an engine.
     *
@@ -231,6 +247,7 @@ object ActorFlowEngine {
       actors <- Ref.of[F, Map[String, ActorRef[F, Command]]](Map.empty)
       mutex <- Semaphore[F](1)
       segmentMetrics <- metrics.fold(SegmentMetrics.inMemory[F].widen[SegmentMetrics[F]])(Async[F].pure(_))
-    } yield new ActorFlowEngine[F](system, flows, journal, persistence, extraNodes, runnerNodes, coreNodes, segmentMetrics, config, hub, instances, redactor, actors, mutex, currentTypes)
+      transients <- Ref.of[F, Map[String, Json]](Map.empty)
+    } yield new ActorFlowEngine[F](system, flows, journal, persistence, extraNodes, runnerNodes, coreNodes, segmentMetrics, config, hub, instances, redactor, actors, mutex, currentTypes, transients)
   }
 }

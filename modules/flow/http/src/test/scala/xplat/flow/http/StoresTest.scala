@@ -60,7 +60,7 @@ class StoresTest extends AsyncFreeSpec with AsyncIOSpec with Matchers {
       private_ <- IO.blocking(scala.util.Try(Files.getPosixFilePermissions(dir.resolve("secrets.json")).size).toOption)
       connectionsFile <- IO.blocking(new String(Files.readAllBytes(dir.resolve("connections.json"))))
     } yield {
-      found shouldBe Some(trigger)
+      found.map(_._1) shouldBe Some(trigger)
       view.map(_.secretsSet) shouldBe Some(List("token"))
       token shouldBe Some("s3")
       private_.forall(_ == 2) shouldBe true

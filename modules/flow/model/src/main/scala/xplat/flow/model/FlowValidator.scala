@@ -29,8 +29,29 @@ object FlowValidator {
     val state = if (cycle.nonEmpty) Nil else flow.nodes.flatMap(validateReads(_, flow, nodesById, known, catalog, flows, types))
     val calls = flow.nodes.flatMap(validateCall(_, catalog, flows, types))
     val circle = findFlowCycle(flow, catalog, flows, types)
+    val mode = validateMode(flow, catalog)
 
-    version ++ duplicates ++ nodes ++ edges ++ streams ++ entities ++ cycle ++ state ++ calls ++ circle
+    version ++ duplicates ++ nodes ++ edges ++ streams ++ entities ++ cycle ++ state ++ calls ++ circle ++ mode
+  }
+
+  /** That each node can run in the mode of the flow, and that the transient values are well declared. */
+  private def validateMode(flow: FlowDef, catalog: NodeCatalog): List[FlowError] = {
+    val nodes = flow.nodes.flatMap { n =>
+      catalog.get(n.kind).toList.flatMap { d =>
+        (flow.mode, d.durability) match {
+          case (FlowMode.Ephemeral, Durability.Durable)                => List(FlowError.NeedsDurableFlow(n.id, n.kind))
+          case (FlowMode.Ephemeral, _) if d.isStream(n.params)        => List(FlowError.NeedsDurableFlow(n.id, n.kind))
+          case (FlowMode.Durable, Durability.Ephemeral)                => List(FlowError.NeedsEphemeralFlow(n.id, n.kind))
+          case _                                                       => Nil
+        }
+      }
+    }
+    val transient = flow.transient.flatMap { t =>
+      if (flow.ephemeral) List(FlowError.InvalidTransient(t.name, "is declared in an ephemeral flow, where nothing is kept anyway"))
+      else if (t.target.segments.headOption.contains(FlowDef.TransientRoot) && t.target.segments.length > 1) Nil
+      else List(FlowError.InvalidTransient(t.name, s"must be under '${FlowDef.TransientRoot}.', not at '${t.target.render}'"))
+    }
+    nodes ++ transient
   }
 
   private def validateNode(node: NodeDef, catalog: NodeCatalog, types: Types): List[FlowError] = {
@@ -143,7 +164,7 @@ object FlowValidator {
     catalog.get(node.kind) match {
       case Some(d) if d.config.validate(node.params, types).isEmpty =>
         val before = ancestors(node.id, edges.groupBy(_.to).map { case (to, es) => to -> es.map(_.from) })
-        val declared = flow.inputs ++ before.toList.sorted.flatMap(nodes.get).flatMap(_.outputs)
+        val declared = flow.inputs ++ flow.transient ++ before.toList.sorted.flatMap(nodes.get).flatMap(_.outputs)
         (d.reads(node.params) ++ callReads(node, d, flows)).flatMap { read =>
           // A declaration covers the path when its target is the path or a prefix of it; the rest is looked up in its type.
           val covering = declared.filter(o => read.path.startsWith(o.target))
@@ -162,8 +183,8 @@ object FlowValidator {
     for {
       call <- d.calls(node.params).toList
       callee <- flows.find(call.flowId, call.revision).toList
-      input <- callee.inputs
-      path <- call.inputs.get(input.name).toList
+      input <- callee.inputs ++ callee.transient
+      path <- (call.inputs ++ call.transient).get(input.name).toList
     } yield StateRead(path, input.tpe)
 
   private def validateCall(node: NodeDef, catalog: NodeCatalog, flows: FlowResolver, types: Types): List[FlowError] =
@@ -172,7 +193,10 @@ object FlowValidator {
         d.calls(node.params).toList.flatMap { call =>
           flows.find(call.flowId, call.revision) match {
             case None => List(FlowError.UnknownFlow(node.id, call.flowId, call.revision))
+            case Some(callee) if callee.ephemeral => List(FlowError.CallsEphemeralFlow(node.id, call.flowId))
             case Some(callee) =>
+              val transientNames = callee.transient.map(_.name)
+              val unknownTransient = call.transient.keys.toList.sorted.filterNot(transientNames.contains).map(FlowError.UnknownFlowTransient(node.id, _))
               val inputNames = callee.inputs.map(_.name)
               val unknown = call.inputs.keys.toList.sorted.filterNot(inputNames.contains).map(FlowError.UnknownFlowInput(node.id, _))
               val missing = inputNames.filterNot(call.inputs.contains).map(FlowError.MissingFlowInput(node.id, _))
@@ -186,7 +210,7 @@ object FlowValidator {
                       case Some(exposed)                           => List(FlowError.FlowOutputMismatch(node.id, o.name, o.tpe, exposed.tpe))
                     }
                   }
-              unknown ++ missing ++ outputs
+              unknown ++ unknownTransient ++ missing ++ outputs
           }
         }
       case _ => Nil

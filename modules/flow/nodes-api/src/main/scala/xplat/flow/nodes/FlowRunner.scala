@@ -12,6 +12,12 @@ trait FlowRunner[F[_]] {
     * it answers as soon as the flow is started, with no outputs.
     */
   def run(flowId: String, revision: Option[Int], inputs: Map[String, Json], wait: Boolean, caller: FlowRunner.Caller): F[FlowRunner.Result]
+
+  /** The same, giving the called flow its transient values too (see `FlowDef.transient`): they reach it in memory, never the
+    * journal. A runner that cannot keep them in memory ignores them.
+    */
+  def runWith(flowId: String, revision: Option[Int], inputs: Map[String, Json], transient: Map[String, Json], wait: Boolean, caller: FlowRunner.Caller): F[FlowRunner.Result] =
+    run(flowId, revision, inputs, wait, caller)
 }
 
 object FlowRunner {

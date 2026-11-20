@@ -46,7 +46,8 @@ object InstanceActor {
       index: InstanceIndex[F],
       redactor: Redactor,
       nodeTimeout: FiniteDuration,
-      types: F[Types]
+      types: F[Types],
+      transient: Option[F[Json]] = None
   )(implicit F: Async[F]): Behavior[F, Command] =
     Behaviors.setup[F, Command] { ctx =>
       val catalog: NodeCatalog = registry.catalog
@@ -54,10 +55,18 @@ object InstanceActor {
       // How to cancel each node that runs, by node and attempt, so a cancelled instance does not leave a stream running.
       val running = Ref.unsafe[F, Map[(String, Int), F[Unit]]](Map.empty)
 
+      // The transient values are seen by the nodes at `transient.<name>`, but they are not in the state that is kept.
+      val transientValues: F[Json] = transient.getOrElse(F.pure(Json.obj()))
+      def withTransient(l: Launch): F[Launch] =
+        transientValues.map { t =>
+          if (t.asObject.forall(_.isEmpty)) l
+          else l.copy(input = l.input.copy(state = l.input.state.deepMerge(Json.obj(FlowDef.TransientRoot -> t))))
+        }
+
       def launch(l: Launch): F[Unit] =
         F.start(
-          NodeExecutor
-            .run(registry, nodeTimeout)(l)
+          withTransient(l)
+            .flatMap(NodeExecutor.run(registry, nodeTimeout)(_))
             .flatMap(result => running.update(_ - ((l.nodeId, l.attempt))) >> (ctx.self ! NodeDone(l.nodeId, l.attempt, result)))
             .handleError(_ => ()) // The actor is gone: nobody is waiting for the answer.
         ).flatMap(fiber => running.update(_.updated((l.nodeId, l.attempt), fiber.cancel)))

@@ -1,5 +1,7 @@
 package xplat.flow.http
 
+import xplat.flow.model.HookPath
+
 import cats.effect.Async
 import cats.effect.syntax.temporal._
 import cats.syntax.all._
@@ -11,13 +13,13 @@ import org.http4s.{Header, HttpRoutes, Request, Response, Status}
 import org.typelevel.ci.CIString
 import xplat.flow.engine._
 import xplat.flow.model.StatePath
-import xplat.flow.nodes.{RespondNode, Traces}
+import xplat.flow.nodes.{HttpInNode, RespondNode, Traces}
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.UUID
 import scala.concurrent.duration._
 
-/** The `/hooks` routes: the requests that HTTP triggers serve. The trigger is found by method and path in the registry, which can change
+/** The routes of the hooks (under `/hooks` unless the server says another prefix): the requests that HTTP triggers serve. The trigger is found by method and path in the registry, which can change
   * while the server runs.
   *
   * A request is checked against the authentication of the trigger and starts an instance of its flow. An asynchronous trigger
@@ -34,10 +36,37 @@ object HookRoutes {
 
   private def instanceIdOf(trigger: TriggerDef, key: String): String = s"${trigger.id}-$key".replaceAll("[^A-Za-z0-9_.-]", "_")
 
-  /** @param tracing
+  /** The prefix of the hooks when the server does not say another. */
+  val DefaultPrefix: String = "hooks"
+
+  /** The first segments that a prefix may not start with: those of the API and of the UI. */
+  val Reserved: Set[String] = Set("api", "assets", "metrics")
+
+  /** What is wrong with a prefix of the hooks (`hooks`, `rest`, `api-public/v1`...). */
+  def prefixProblems(prefix: String): List[String] = {
+    val segments = HookPath.split(prefix)
+    if (segments.isEmpty) List("the prefix of the hooks is empty")
+    else
+      segments.headOption.filter(Reserved).map(s => s"the prefix of the hooks cannot start with '$s': it is the server's").toList ++
+        segments.filterNot(_.matches("[A-Za-z0-9_.~-]+")).map(s => s"'$s' is not a valid segment of the prefix")
+  }
+
+  /** @param deployments
+    *   which flows are enabled: the `core.http-in` nodes of the ephemeral ones among them are served too (see [[EphemeralEndpoints]]).
+    * @param prefix
+    *   where the hooks are served: `hooks` serves them under `/hooks/...`. It may have more than one segment.
+    * @param tracing
     *   when traces are on: a request with a `traceparent` header starts an instance that goes on that trace.
     */
-  def apply[F[_]: Async](engine: FlowEngine[F], triggers: TriggerRegistry[F], secrets: SecretStore[F], tracing: Option[FlowTracing[F]] = None): HttpRoutes[F] = {
+  def apply[F[_]: Async](
+      engine: FlowEngine[F],
+      triggers: TriggerRegistry[F],
+      secrets: SecretStore[F],
+      tracing: Option[FlowTracing[F]] = None,
+      prefix: String = DefaultPrefix,
+      deployments: Option[Deployments[F]] = None
+  ): HttpRoutes[F] = {
+    val prefixSegments = HookPath.split(prefix)
     val dsl = Http4sDsl[F]
     import dsl._
 
@@ -63,6 +92,20 @@ object HookRoutes {
         .last
         .timeoutTo(timeout, Async[F].pure(None))
 
+    /** The response that a `core.respond` node with `p` describes, built from `state`. */
+    def responseOf(p: RespondNode.Params, state: Json): F[Response[F]] = {
+      val status = Status.fromInt(p.status).getOrElse(Status.Ok)
+      val body = p.body.flatMap(_.get(state))
+      val headers = p.headers.toList.map { case (k, v) => Header.Raw(CIString(k), v) }
+      val raw = headers.exists(h => h.name == CIString("Content-Type") && !h.value.toLowerCase.contains("json"))
+      val base = Response[F](status).putHeaders(headers)
+      (body, raw) match {
+        case (None, _)                    => Async[F].pure(base)
+        case (Some(b), true) if b.isString => Async[F].pure(base.withBodyStream(fs2.Stream.emits(b.asString.get.getBytes(UTF_8).toIndexedSeq).covary[F]))
+        case (Some(b), _)                 => Async[F].pure(base.withEntity(b))
+      }
+    }
+
     /** The response that the node `nodeId` describes, built from the state of the instance. */
     def respond(id: String, nodeId: String): F[Response[F]] =
       engine.status(id).flatMap {
@@ -70,28 +113,34 @@ object HookRoutes {
         case Some(s) =>
           engine.store.get(s.flowId, Some(s.revision)).flatMap { flow =>
             flow.flatMap(_.nodes.find(_.id == nodeId)).map(_.params.as[RespondNode.Params]) match {
-              case Some(Right(p)) =>
-                val status = Status.fromInt(p.status).getOrElse(Status.Ok)
-                val body = p.body.flatMap(_.get(s.state))
-                val headers = p.headers.toList.map { case (k, v) => Header.Raw(CIString(k), v) }
-                val raw = headers.exists(h => h.name == CIString("Content-Type") && !h.value.toLowerCase.contains("json"))
-                val base = Response[F](status).putHeaders(headers)
-                (body, raw) match {
-                  case (None, _)                    => Async[F].pure(base)
-                  case (Some(b), true) if b.isString => Async[F].pure(base.withBodyStream(fs2.Stream.emits(b.asString.get.getBytes(UTF_8).toIndexedSeq).covary[F]))
-                  case (Some(b), _)                 => Async[F].pure(base.withEntity(b))
-                }
-              case _ => problem(Status.InternalServerError, "internal-error", s"the respond node '$nodeId' is not in the flow")
+              case Some(Right(p)) => responseOf(p, s.state)
+              case _              => problem(Status.InternalServerError, "internal-error", s"the respond node '$nodeId' is not in the flow")
             }
           }
       }
 
-    def serve(trigger: TriggerDef, req: Request[F], path: String, body: Array[Byte]): F[Response[F]] = {
-      val headers = req.headers.headers.map(h => h.name.toString.toLowerCase -> h.value).toMap
-      val parsed: Json =
-        if (body.isEmpty) Json.Null
-        else io.circe.parser.parse(new String(body, UTF_8)).getOrElse(Json.fromString(new String(body, UTF_8)))
-      val request = HookRequest.json(req.method.name, path, req.params, headers, parsed)
+    def parseBody(body: Array[Byte]): Json =
+      if (body.isEmpty) Json.Null
+      else io.circe.parser.parse(new String(body, UTF_8)).getOrElse(Json.fromString(new String(body, UTF_8)))
+
+    def headersOf(req: Request[F]): Map[String, String] = req.headers.headers.map(h => h.name.toString.toLowerCase -> h.value).toMap
+
+    /** Runs the ephemeral flow of the endpoint, in memory, and answers what its first `core.respond` describes. */
+    def serveEphemeral(endpoint: EphemeralEndpoints.Endpoint, params: Map[String, String], req: Request[F], path: String, body: Array[Byte]): F[Response[F]] = {
+      val request = HookRequest.json(req.method.name, path, req.params, headersOf(req), parseBody(body), params)
+      val id = s"${endpoint.flow.id}:${UUID.randomUUID()}"
+      engine.runEphemeral(endpoint.flow, endpoint.nodeId, Json.obj(HttpInNode.RequestKey -> request), id).flatMap { r =>
+        r.first(RespondNode.Kind).flatMap(s => endpoint.flow.nodes.find(_.id == s.nodeId)).map(_.params.as[RespondNode.Params]) match {
+          case Some(Right(p)) => responseOf(p, r.state)
+          case _ if r.status == InstanceState.Status.Succeeded => Async[F].pure(Response[F](Status.NoContent))
+          case _ => problem(Status.InternalServerError, "flow-failed", r.error.getOrElse("the flow failed"))
+        }
+      }
+    }
+
+    def serve(trigger: TriggerDef, params: Map[String, String], req: Request[F], path: String, body: Array[Byte]): F[Response[F]] = {
+      val headers = headersOf(req)
+      val request = HookRequest.json(req.method.name, path, req.params, headers, parseBody(body), params)
       val key = headers.get("idempotency-key").filter(_.trim.nonEmpty)
       val requestId = key.getOrElse(UUID.randomUUID().toString)
       val origin = Origin.Trigger(trigger.id, Some(requestId))
@@ -116,17 +165,28 @@ object HookRoutes {
     }
 
     HttpRoutes.of[F] {
-      case req if req.pathInfo.segments.headOption.exists(_.decoded() == "hooks") =>
-        val path = req.pathInfo.segments.drop(1).map(_.decoded()).mkString("/")
-        triggers.route(req.method.name, path).flatMap {
-          case None => problem(Status.NotFound, "not-found", s"no trigger serves ${req.method.name} /hooks/$path")
-          case Some(trigger) =>
-            req.body.compile.to(Array).flatMap { body =>
-              HookAuth.check[F](trigger.auth, name => req.headers.get(CIString(name)).map(_.head.value), body, secrets).flatMap {
-                case false => problem(Status.Unauthorized, "unauthorized", "the request does not carry valid credentials")
-                case true  => serve(trigger, req, path, body)
+      case req if req.pathInfo.segments.map(_.decoded()).startsWith(prefixSegments) =>
+        val path = req.pathInfo.segments.drop(prefixSegments.length).map(_.decoded()).mkString("/")
+        val endpoints = deployments.fold(Async[F].pure(Option.empty[(EphemeralEndpoints.Endpoint, Map[String, String])]))(d => EphemeralEndpoints.route(engine.store, d)(req.method.name, path))
+        (triggers.route(req.method.name, path), endpoints).tupled.flatMap { case (trigger, endpoint) =>
+          // Both may serve it: the most specific path wins, and a trigger when they are as specific.
+          val ephemeralFirst = (trigger, endpoint) match {
+            case (Some((t, _)), Some((e, _))) => t.template.exists(tt => Ordering.Implicits.seqOrdering[List, Int].lt(e.path.specificity, tt.specificity))
+            case (None, Some(_))              => true
+            case _                            => false
+          }
+          (trigger, endpoint) match {
+            case (_, Some((e, params))) if ephemeralFirst =>
+              req.body.compile.to(Array).flatMap(body => serveEphemeral(e, params, req, path, body))
+            case (Some((trigger, params)), _) =>
+              req.body.compile.to(Array).flatMap { body =>
+                HookAuth.check[F](trigger.auth, name => req.headers.get(CIString(name)).map(_.head.value), body, secrets).flatMap {
+                  case false => problem(Status.Unauthorized, "unauthorized", "the request does not carry valid credentials")
+                  case true  => serve(trigger, params, req, path, body)
+                }
               }
-            }
+            case _ => problem(Status.NotFound, "not-found", s"nothing serves ${req.method.name} /${prefixSegments.mkString("/")}/$path")
+          }
         }
     }
   }

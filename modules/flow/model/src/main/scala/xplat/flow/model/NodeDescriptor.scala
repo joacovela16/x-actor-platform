@@ -27,6 +27,8 @@ import io.circe.Json
   *   where edges enter. Most nodes have one, `in`. A port with a `stream` type receives a stream.
   * @param description
   *   what the node does, in a sentence or two, for the editor to show.
+  * @param durability
+  *   in which modes of flow it can run (see [[FlowMode]]); in both unless it says otherwise.
   */
 final case class NodeDescriptor(
     kind: String,
@@ -40,7 +42,8 @@ final case class NodeDescriptor(
     checkParams: Json => List[String] = _ => Nil,
     calls: Json => Option[FlowCall] = _ => None,
     inputs: Json => List[Port] = _ => List(Port(Port.In)),
-    description: String = ""
+    description: String = "",
+    durability: Durability = Durability.Any
 ) {
 
   /** The names of every port that an edge can leave from. */

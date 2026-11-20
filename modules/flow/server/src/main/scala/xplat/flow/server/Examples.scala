@@ -54,7 +54,7 @@ object Examples {
                 case Right(_) =>
                   triggers.put(trigger).flatMap {
                     case Left(problems) => log.warn(s"the trigger of the example '${flow.id}' is not valid: ${problems.mkString("; ")}")
-                    case Right(t) if t.kind == TriggerDef.Kind.Http => log.info(s"example '${flow.id}' installed: ${t.httpMethod} /hooks/${t.route}")
+                    case Right(t) if t.kind == TriggerDef.Kind.Http => log.info(s"example '${flow.id}' installed: ${t.httpMethod} ${t.route} (under the hooks prefix)")
                     case Right(t)                                   => log.info(s"example '${flow.id}' installed: reads ${t.queue.getOrElse("")} of ${t.connection.getOrElse("")}")
                   }
               }

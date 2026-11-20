@@ -9,5 +9,8 @@ package xplat.flow.model
   * @param waits
   *   whether the caller waits for the called flow to finish and receives its outputs. If not, the called flow runs on its
   *   own and the caller goes on at once.
+  * @param transient
+  *   the transient values of the called flow (see [[FlowDef.transient]]), by name, with the path in the state of the caller that
+  *   each one is filled from. They reach the called instance in memory only.
   */
-final case class FlowCall(flowId: String, revision: Option[Int], inputs: Map[String, StatePath], waits: Boolean)
+final case class FlowCall(flowId: String, revision: Option[Int], inputs: Map[String, StatePath], waits: Boolean, transient: Map[String, StatePath] = Map.empty)

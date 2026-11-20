@@ -8,6 +8,7 @@ import { FormField } from '@/components/ui/form-field';
 import { SearchSelect } from '@/components/ui/search-select';
 import { Input } from '@/components/ui/input';
 import { parseRelaxed } from '@/lib/relaxedJson';
+import { useHooksPrefix } from '../hooks/useHooksPrefix';
 
 const ID_RE = /^[A-Za-z0-9_.-]+$/;
 // mongodb: the queue is a collection and each change to it is a message (change stream).
@@ -117,6 +118,7 @@ export function TriggerForm({
   const [inputsError, setInputsError] = useState<string | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [saving, setSaving] = useState(false);
+  const hooksPrefix = useHooksPrefix();
   const [problems, setProblems] = useState<string[]>([]);
 
   useEffect(() => {
@@ -136,7 +138,7 @@ export function TriggerForm({
     kind === 'queue'
       ? 'Referencias: ${message.body} (o ${message.body.x}), ${message.key}, ${message.headers.x}, ${message.source}, ${message.position}, ${env.NOMBRE}. Sin entradas, el cuerpo es la entrada si es un objeto.'
       : kind === 'http'
-        ? 'Referencias: ${request.query.x}, ${request.body.x}, ${request.headers.x}, ${request.method}, ${request.path}, ${env.NOMBRE}. Sin entradas, el cuerpo JSON es la entrada.'
+        ? 'Referencias: ${request.params.id} (de una ruta como productos/{id}), ${request.query.x}, ${request.body.x}, ${request.headers.x}, ${request.method}, ${request.path}, ${env.NOMBRE}. Sin entradas, el cuerpo JSON es la entrada.'
         : 'Literales: este lanzador no tiene petición de la que leer.';
 
   const save = async () => {
@@ -212,8 +214,9 @@ export function TriggerForm({
                 options={METHODS.map((m) => ({ value: m, label: m }))}
               />
             </FormField>
-            <FormField label="Ruta bajo /hooks" className="min-w-35 flex-1">
-              <Input className="font-mono" value={draft.path ?? ''} placeholder="orders" onChange={(e) => set({ path: e.target.value })} />
+            <FormField label={`Ruta bajo /${hooksPrefix}`} className="min-w-35 flex-1">
+              <Input className="font-mono" value={draft.path ?? ''} placeholder="orders/{id}" onChange={(e) => set({ path: e.target.value })} />
+              <span className="text-xs text-base-content/60">Un segmento {'{nombre}'} es un parámetro: se lee con ${'{request.params.nombre}'}.</span>
             </FormField>
           </div>
           <div className="flex flex-wrap items-center gap-2">

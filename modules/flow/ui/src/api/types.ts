@@ -84,7 +84,16 @@ export interface FlowDef {
   layout?: Record<string, NodePosition>;
   /** Casos de prueba que el flujo guarda consigo (`FlowTest`). */
   tests?: FlowTest[];
+  /** `durable` (por defecto): una instancia en el journal. `ephemeral`: corre en memoria mientras se atiende una petición. */
+  mode?: FlowMode;
+  /** Valores que un flujo durable recibe solo en memoria (bajo `transient.`), nunca en el journal ni en la auditoría. */
+  transient?: OutputDecl[];
 }
+
+export type FlowMode = 'durable' | 'ephemeral';
+
+/** En qué modo de flujo puede ir un tipo de nodo. */
+export type Durability = 'any' | 'durable' | 'ephemeral';
 
 /** Lo que tiene que cumplirse tras simular un caso de prueba. `state`: lo que el estado final debe contener. */
 export interface FlowTestExpect {
@@ -182,6 +191,8 @@ export interface CatalogEntry {
   description?: string;
   config: ConfigSchema;
   sideEffects: SideEffects;
+  /** En qué modo de flujo puede ir; `any` si no viene. */
+  durability?: Durability;
   ports: Array<PortInfo | string>;
   inputs?: PortInfo[];
   role?: NodeRole;

@@ -15,7 +15,18 @@ trait FlowEngine[F[_]] {
     * It answers once the instance has started, not when it ends. It fails with [[FlowEngine.FlowNotFound]] or
     * [[FlowEngine.InvalidInputs]].
     */
-  def start(flowId: String, revision: Option[Int], inputs: Json, instanceId: Option[String], origin: Origin = Origin.Manual()): F[InstanceId]
+  def start(flowId: String, revision: Option[Int], inputs: Json, instanceId: Option[String], origin: Origin = Origin.Manual()): F[InstanceId] =
+    startWith(flowId, revision, inputs, Json.obj(), instanceId, origin)
+
+  /** The same, with the transient values of the flow (see [[FlowDef.transient]]) by name: the nodes see them at `transient.<name>`
+    * while this process runs the instance, and they never reach the journal or the audit.
+    */
+  def startWith(flowId: String, revision: Option[Int], inputs: Json, transient: Json, instanceId: Option[String], origin: Origin): F[InstanceId]
+
+  /** Runs an ephemeral flow from the node `entry` (see [[EphemeralRunner]]): in memory, with `state` as the state it starts with,
+    * without journal or audit. It fails with [[FlowEngine.NotEphemeral]] if the flow is durable.
+    */
+  def runEphemeral(flow: FlowDef, entry: String, state: Json, id: String): F[EphemeralRunner.Result]
 
   /** The instance as it is now, or nothing if there is no such instance. */
   def status(id: InstanceId): F[Option[InstanceStatus]]
@@ -70,4 +81,6 @@ object FlowEngine {
   final case class InvalidInputs(problem: String) extends Error(s"invalid inputs: $problem")
   final case class InstanceNotFound(id: InstanceId) extends Error(s"instance '$id' does not exist")
   final case class NotFinished(id: InstanceId) extends Error(s"instance '$id' is still running")
+  final case class NotEphemeral(flowId: String) extends Error(s"flow '$flowId' is not ephemeral")
+  final case class NotDurable(flowId: String) extends Error(s"flow '$flowId' is ephemeral: it runs from the requests that reach its http-in nodes, not as an instance")
 }

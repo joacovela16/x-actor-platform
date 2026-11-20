@@ -1,14 +1,16 @@
 package xplat.flow.http
 
+import xplat.flow.model.HookPath
+
 import io.circe.{Decoder, DecodingFailure, Encoder, Json}
 
-/** What starts a flow, apart from a person: a request to `/hooks/<path>`, a schedule or a queue. It is stored apart from the
+/** What starts a flow, apart from a person: a request to `/<hooks prefix>/<path>` (`/hooks` by default), a schedule or a queue. It is stored apart from the
   * flows, and the JSON is flat.
   *
   * @param inputs
   *   how the inputs of the flow are filled from the request of an HTTP trigger, by name of the input, with the references of
   *   [[xplat.flow.model.Refs]]: `${request.body}`, `${request.body.order.id}`, `${request.query.id}`, `${request.headers.x-user}`,
-  *   `${request.method}`, `${request.path}`, and `${env.NAME}`; a whole reference keeps the type of the value. The older `$query.id`
+  *   `${request.method}`, `${request.path}`, the parameters of its path `${request.params.id}`, and `${env.NAME}`; a whole reference keeps the type of the value. The older `$query.id`
   *   still works. Any other value is used as it is. Without `inputs`, the body of the request is the inputs when it is an object.
   * @param timeoutMs
   *   how long a synchronous trigger waits for the response before it answers 202 (10 seconds if it is empty).
@@ -42,8 +44,11 @@ final case class TriggerDef(
     timezone: Option[String] = None
 ) {
 
-  /** The path of an HTTP trigger without the slashes at its ends. */
-  def route: String = path.getOrElse("").split("/").filter(_.nonEmpty).mkString("/")
+  /** The path of an HTTP trigger without the slashes at its ends. It may have parameters: `products/{id}` (see [[HookPath]]). */
+  def route: String = HookPath.split(path.getOrElse("")).mkString("/")
+
+  /** The template of its path, if it is well formed. */
+  def template: Option[HookPath] = HookPath.parse(route).toOption
 
   /** The consumer group of a `queue` trigger: its `group`, or one of its own. */
   def consumerGroup: String = group.filter(_.nonEmpty).getOrElse(s"flow-$id")
@@ -67,6 +72,7 @@ final case class TriggerDef(
     val own = kind match {
       case TriggerDef.Kind.Http =>
         (if (route.nonEmpty) Nil else List("an http trigger needs a path")) ++
+          HookPath.parse(route).left.toOption.toList.flatten ++
           (if (TriggerDef.Methods(httpMethod)) Nil else List(s"unknown method '$httpMethod'")) ++
           auth.toList.flatMap(_.problems)
       case TriggerDef.Kind.Cron =>

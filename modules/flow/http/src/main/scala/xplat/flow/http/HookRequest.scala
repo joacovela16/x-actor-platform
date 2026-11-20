@@ -6,11 +6,12 @@ import xplat.flow.model.{Refs, StatePath}
 /** An HTTP request that a trigger received, as JSON, and the inputs of the flow that come out of it. */
 object HookRequest {
 
-  /** `body` is the JSON of the body if it is JSON, the text if it is not, and null if it is empty. */
-  def json(method: String, path: String, query: Map[String, String], headers: Map[String, String], body: Json): Json =
+  /** `params` are those of the path of the trigger (`{id}`). `body` is the JSON of the body if it is JSON, the text if it is not, and null if it is empty. */
+  def json(method: String, path: String, query: Map[String, String], headers: Map[String, String], body: Json, params: Map[String, String] = Map.empty): Json =
     Json.obj(
       "method" -> Json.fromString(method),
       "path" -> Json.fromString(path),
+      "params" -> Json.fromFields(params.map { case (k, v) => k -> Json.fromString(v) }),
       "query" -> Json.fromFields(query.map { case (k, v) => k -> Json.fromString(v) }),
       "headers" -> Json.fromFields(headers.map { case (k, v) => k -> Json.fromString(v.toString) }),
       "body" -> body

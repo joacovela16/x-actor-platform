@@ -24,6 +24,8 @@ import scala.concurrent.duration._
   *   a plugin that cannot be loaded stops the start, instead of being reported and left out.
   * @param scalaNodes
   *   offers `script.scala` (on by default), whose Scala code runs in the server's JVM without a sandbox; turn it off where flows are written by whoever may not run code in the server.
+  * @param hooksPrefix
+  *   where the HTTP triggers are served: `hooks` serves them under `/hooks/...`; it may have more than one segment (`rest/v1`).
   * @param otel
   *   where traces are sent by OTLP (HTTP), and under which service; none, no traces.
   */
@@ -40,7 +42,8 @@ final case class ServerConfig(
     pluginsDir: Option[Path] = None,
     pluginsStrict: Boolean = false,
     scalaNodes: Boolean = true,
-    otel: Option[ServerConfig.Otel] = None
+    otel: Option[ServerConfig.Otel] = None,
+    hooksPrefix: String = xplat.flow.http.HookRoutes.DefaultPrefix
 ) {
   def pluginsDirectory: Path = pluginsDir.getOrElse(dataDir.resolve("plugins"))
 }
@@ -100,6 +103,7 @@ object ServerConfig {
       |  --plugins-dir <dir>             where the plugins are, one per directory  (FLOW_PLUGINS_DIR, default <data-dir>/plugins)
       |  --plugins-strict <true|false>  a plugin that cannot be loaded stops the start  (FLOW_PLUGINS_STRICT, default false)
       |  --scala-nodes <true|false>     offer script.scala: Scala code that runs in the server, NOT sandboxed  (FLOW_SCALA_NODES, default true)
+      |  --hooks-prefix <path>          where the HTTP triggers are served, e.g. rest or rest/v1  (FLOW_HOOKS_PREFIX, default hooks)
       |  --otel-endpoint <url>          send traces by OTLP/HTTP to this collector, e.g. http://localhost:4318  (OTEL_EXPORTER_OTLP_ENDPOINT; none: no traces)
       |  --otel-service <name>          the service name of the traces  (OTEL_SERVICE_NAME, default x-flow)
       |  --help
@@ -107,7 +111,7 @@ object ServerConfig {
 
   /** Reads the configuration from the environment and then the arguments (`--name value`). */
   def parse(args: List[String], env: Map[String, String]): Either[String, ServerConfig] = {
-    val fromEnv = List("host" -> "FLOW_HOST", "port" -> "FLOW_PORT", "data-dir" -> "FLOW_DATA_DIR", "db" -> "FLOW_DB", "node-timeout-seconds" -> "FLOW_NODE_TIMEOUT_SECONDS", "ai-record" -> "FLOW_AI_RECORD", "ai-replay" -> "FLOW_AI_REPLAY", "mongo-uri" -> "FLOW_MONGO_URI", "mongo-database" -> "FLOW_MONGO_DATABASE", "examples" -> "FLOW_EXAMPLES", "pool-idle-seconds" -> "FLOW_POOL_IDLE_SECONDS", "pool-max" -> "FLOW_POOL_MAX", "pool-acquire-seconds" -> "FLOW_POOL_ACQUIRE_SECONDS", "pool-shutdown-seconds" -> "FLOW_POOL_SHUTDOWN_SECONDS", "plugins-dir" -> "FLOW_PLUGINS_DIR", "plugins-strict" -> "FLOW_PLUGINS_STRICT", "scala-nodes" -> "FLOW_SCALA_NODES", "otel-endpoint" -> "OTEL_EXPORTER_OTLP_ENDPOINT", "otel-service" -> "OTEL_SERVICE_NAME")
+    val fromEnv = List("host" -> "FLOW_HOST", "port" -> "FLOW_PORT", "data-dir" -> "FLOW_DATA_DIR", "db" -> "FLOW_DB", "node-timeout-seconds" -> "FLOW_NODE_TIMEOUT_SECONDS", "ai-record" -> "FLOW_AI_RECORD", "ai-replay" -> "FLOW_AI_REPLAY", "mongo-uri" -> "FLOW_MONGO_URI", "mongo-database" -> "FLOW_MONGO_DATABASE", "examples" -> "FLOW_EXAMPLES", "pool-idle-seconds" -> "FLOW_POOL_IDLE_SECONDS", "pool-max" -> "FLOW_POOL_MAX", "pool-acquire-seconds" -> "FLOW_POOL_ACQUIRE_SECONDS", "pool-shutdown-seconds" -> "FLOW_POOL_SHUTDOWN_SECONDS", "plugins-dir" -> "FLOW_PLUGINS_DIR", "plugins-strict" -> "FLOW_PLUGINS_STRICT", "scala-nodes" -> "FLOW_SCALA_NODES", "otel-endpoint" -> "OTEL_EXPORTER_OTLP_ENDPOINT", "otel-service" -> "OTEL_SERVICE_NAME", "hooks-prefix" -> "FLOW_HOOKS_PREFIX")
       .flatMap { case (name, variable) => env.get(variable).filter(_.nonEmpty).map(name -> _) }
 
     def seconds(value: String): Either[String, FiniteDuration] = value.toLongOption.filter(_ > 0).map(_.seconds).toRight(s"not a number of seconds: '$value'")
@@ -149,6 +153,11 @@ object ServerConfig {
             case "otel-endpoint" =>
               Either.cond(value.startsWith("http://") || value.startsWith("https://"), c.copy(otel = Some(c.otel.fold(Otel(value.stripSuffix("/")))(_.copy(endpoint = value.stripSuffix("/"))))), s"--otel-endpoint must be an http(s) URL, not '$value'")
             case "otel-service" => Right(c.copy(otel = c.otel.map(_.copy(service = value)).orElse(Some(Otel("", value)))))
+            case "hooks-prefix" =>
+              xplat.flow.http.HookRoutes.prefixProblems(value) match {
+                case Nil      => Right(c.copy(hooksPrefix = xplat.flow.model.HookPath.split(value).mkString("/")))
+                case problems => Left(s"--hooks-prefix: ${problems.mkString("; ")}")
+              }
             case "ai-record"            => Right(c.copy(aiCassettes = AiCassettes.Record(Paths.get(value))))
             case "ai-replay"            => Right(c.copy(aiCassettes = AiCassettes.Replay(Paths.get(value))))
             case other                  => Left(s"unknown option --$other")

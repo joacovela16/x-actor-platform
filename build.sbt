@@ -438,6 +438,17 @@ lazy val flowNodesHttp = (project in file("./modules/flow/nodes-http"))
     commonsSettings
   )
 
+/** The auth nodes (`auth.pac4j`): authenticate a request with pac4j (JWT with the JWKS of an issuer, or a shared secret). Optional:
+  * the server adds it.
+  */
+lazy val flowNodesAuth = (project in file("./modules/flow/nodes-auth"))
+  .dependsOn(flowNodesCore.jvm, flowNodesApi.jvm, flowNodesTestkit % Test)
+  .settings(
+    name := "xplat-flow-nodes-auth",
+    commonsSettings,
+    libraryDependencies ++= Seq("org.pac4j" % "pac4j-jwt" % "6.5.9", Dependencies.Compile.circeParser.value)
+  )
+
 /** The AI agent node (`ai.agent`) and the connections it uses (`claude`, `openai`, `codex`), over the HTTP client of http4s. Optional:
   * the server adds it.
   */
@@ -534,7 +545,7 @@ val flowPluginsInstall = taskKey[Unit]("Installs the plugins of the repository i
 val flowDockerUp = taskKey[Unit]("Brings up the flow server's development services with docker compose.")
 
 lazy val flowServer = (project in file("./modules/flow/server"))
-  .dependsOn(flowHttp, flowNodesQueue, flowNodesStream, flowNodesScript, flowNodesScala, flowNodesDb, flowNodesMongo, flowNodesHttp, flowNodesAi, flowPlugins, sqlitePersistence, mongoPersistence)
+  .dependsOn(flowHttp, flowNodesQueue, flowNodesStream, flowNodesScript, flowNodesScala, flowNodesDb, flowNodesMongo, flowNodesHttp, flowNodesAi, flowNodesAuth, flowPlugins, sqlitePersistence, mongoPersistence)
   .settings(
     name := "xplat-flow-server",
     commonsSettings,
@@ -678,6 +689,7 @@ lazy val root = (project in file("."))
     flowNodesMongo,
     flowNodesHttp,
     flowNodesAi,
+    flowNodesAuth,
     flowPlugins,
     flowNodesScala,
     flowNodesTestkit,

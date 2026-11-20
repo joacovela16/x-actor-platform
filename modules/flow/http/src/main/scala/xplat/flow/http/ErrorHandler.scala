@@ -22,6 +22,7 @@ object ErrorHandler {
       case e: FlowEngine.FlowNotFound     => reply(Status.NotFound, "not-found", e.getMessage)
       case e: FlowEngine.InstanceNotFound => reply(Status.NotFound, "not-found", e.getMessage)
       case e: FlowEngine.InvalidInputs    => reply(Status.UnprocessableContent, "invalid-inputs", e.getMessage)
+      case e: FlowEngine.NotDurable       => reply(Status.Conflict, "ephemeral-flow", e.getMessage)
       case e: FlowEngine.NotFinished      => reply(Status.Conflict, "not-finished", e.getMessage)
       case e: MessageFailure              => reply(Status.BadRequest, "bad-request", e.getMessage)
       case e =>

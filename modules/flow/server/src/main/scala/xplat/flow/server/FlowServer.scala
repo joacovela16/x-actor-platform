@@ -48,7 +48,8 @@ object FlowServer {
       PluginLoader.Builtin(HttpPlugin.Name, new HttpPlugin),
       PluginLoader.Builtin(QueuePlugin.Name, new QueuePlugin),
       PluginLoader.Builtin(StreamPlugin.Name, new StreamPlugin(extra = StreamPlugin.Extra.all(ScriptNodes.streamExtra, MongoNodes.streamExtra, DbNodes.streamExtra))),
-      PluginLoader.Builtin(AiPlugin.Name, new AiPlugin(cassettes))
+      PluginLoader.Builtin(AiPlugin.Name, new AiPlugin(cassettes)),
+      PluginLoader.Builtin(xplat.flow.auth.AuthPlugin.Name, new xplat.flow.auth.AuthPlugin)
     )
   }
 
@@ -182,6 +183,7 @@ object FlowServer {
         entities = Some(entityStore),
         metrics = Some(MetricsRoutes.Sources(flowMetrics, triggerSources, Some(clients))),
         tracing = tracing,
+        hooksPrefix = config.hooksPrefix,
         // The dead letters of the stream segments, and publishing them again to the queue they came from.
         extra = Some(DeadLetterRoutes[F](engine, named, PublisherPool.on[F](clients, PublisherFactory.connectors[F])))
       )

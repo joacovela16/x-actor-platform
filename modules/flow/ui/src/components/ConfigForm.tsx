@@ -100,9 +100,10 @@ export function ConfigForm({ kind, schema, params, onChange, paths, elementPaths
     if (kind === 'stream.map' && field.name === 'set') return <MapSetEditor value={value ?? {}} onChange={(v) => set(v)} />;
     if (kind === 'stream.map' && field.name === 'replace') return <ExprField value={value} onChange={set} label="Reemplazar el elemento por" preview="value" />;
     if (kind === 'stream.aggregate' && field.name === 'aggregations') return <AggregationsEditor value={value} onChange={set} />;
-    if (kind === 'core.subflow' && field.name === 'inputs') {
+    if (kind === 'core.subflow' && (field.name === 'inputs' || field.name === 'transient')) {
       return (
         <SubflowInputs
+          which={field.name}
           flowId={typeof values.flowId === 'string' ? values.flowId : undefined}
           paths={paths}
           value={(value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, string>}

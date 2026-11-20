@@ -446,6 +446,7 @@ export function mockApi(): Plugin {
     const body = method === 'GET' || method === 'DELETE' ? undefined : await readBody(req);
 
     // salud: lo mismo que /api/health, calculado con las ejecuciones del mock
+    if (method === 'GET' && path === '/server') return send(res, 200, { hooksPrefix: 'hooks' });
     if (method === 'GET' && path === '/health') {
       const byFlow = new Map<string, Rec[]>();
       for (const r of store.instances.values()) byFlow.set(r.flowId, [...(byFlow.get(r.flowId) ?? []), r]);

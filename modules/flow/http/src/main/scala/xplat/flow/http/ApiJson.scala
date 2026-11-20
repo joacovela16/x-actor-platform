@@ -30,6 +30,7 @@ object ApiJson {
       "description" -> d.description.asJson,
       "config" -> d.config.asJson,
       "sideEffects" -> d.sideEffects.asJson,
+      "durability" -> d.durability.asJson,
       "ports" -> ports(d.ports(none)),
       "inputs" -> d.inputs(none).asJson,
       "role" -> role(d, none).asJson,

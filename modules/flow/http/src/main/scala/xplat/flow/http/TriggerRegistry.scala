@@ -1,5 +1,7 @@
 package xplat.flow.http
 
+import xplat.flow.model.HookPath
+
 import cats.effect.std.Semaphore
 import cats.effect.{Async, Ref, Sync}
 import cats.syntax.all._
@@ -20,8 +22,10 @@ trait TriggerRegistry[F[_]] {
 
   def delete(id: String): F[Boolean]
 
-  /** The HTTP trigger that serves `method` and `path` (without `/hooks/`). */
-  def route(method: String, path: String): F[Option[TriggerDef]]
+  /** The HTTP trigger that serves `method` and `path` (without the prefix of the hooks), with the parameters of its path. When
+    * more than one serves it, the most specific (see [[HookPath]]).
+    */
+  def route(method: String, path: String): F[Option[(TriggerDef, Map[String, String])]]
 }
 
 object TriggerRegistry {
@@ -51,9 +55,9 @@ object TriggerRegistry {
           ref.get.flatMap { all =>
             val clash = all.values.find { o =>
               o.id != trigger.id && trigger.kind == TriggerDef.Kind.Http && o.kind == TriggerDef.Kind.Http &&
-              o.httpMethod == trigger.httpMethod && o.route == trigger.route
+              o.httpMethod == trigger.httpMethod && (o.template, trigger.template).mapN(_ clashes _).getOrElse(o.route == trigger.route)
             }
-            trigger.problems ++ clash.map(o => s"the trigger '${o.id}' already serves ${o.httpMethod} /hooks/${o.route}") match {
+            trigger.problems ++ clash.map(o => s"the trigger '${o.id}' already serves ${o.httpMethod} ${o.route}") match {
               case Nil =>
                 val next = all.updated(trigger.id, trigger)
                 persist(next) >> ref.set(next).as(Right(trigger))
@@ -70,9 +74,11 @@ object TriggerRegistry {
           }
         }
 
-      def route(method: String, path: String): F[Option[TriggerDef]] = {
-        val wanted = path.split("/").filter(_.nonEmpty).mkString("/")
-        ref.get.map(_.values.find(t => t.kind == TriggerDef.Kind.Http && t.httpMethod == method.toUpperCase && t.route == wanted))
+      def route(method: String, path: String): F[Option[(TriggerDef, Map[String, String])]] = {
+        val m = method.toUpperCase
+        ref.get.map { all =>
+          HookPath.best(all.values.toList.filter(t => t.kind == TriggerDef.Kind.Http && t.httpMethod == m).flatMap(t => t.template.map(t -> _)), HookPath.split(path))
+        }
       }
     }
 }

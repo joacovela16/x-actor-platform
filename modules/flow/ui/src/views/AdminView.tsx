@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/card';
 import { FormField } from '@/components/ui/form-field';
 import { SearchSelect } from '@/components/ui/search-select';
 import { Input } from '@/components/ui/input';
+import { useHooksPrefix } from '../hooks/useHooksPrefix';
 
 function Page({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -41,9 +42,9 @@ export function ConnectionsView() {
 }
 
 /** Resumen de un trigger para la lista: lo que lo dispara. */
-function summary(t: Trigger, now: number): string {
+function summary(t: Trigger, now: number, hooksPrefix: string): string {
   switch (t.kind) {
-    case 'http': return `${t.method ?? 'POST'} /hooks/${t.path ?? ''}${t.response === 'sync' ? ' · sync' : ''}${t.auth ? ` · ${t.auth.scheme}` : ''}`;
+    case 'http': return `${t.method ?? 'POST'} /${hooksPrefix}/${t.path ?? ''}${t.response === 'sync' ? ' · sync' : ''}${t.auth ? ` · ${t.auth.scheme}` : ''}`;
     case 'cron': {
       const p = parseCron(t.cron ?? '');
       if (!p.ok) return `${t.cron ?? ''} (no válido)`;
@@ -63,6 +64,7 @@ function TriggersSection() {
   const [editing, setEditing] = useState<{ trigger: Trigger; isNew: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const now = useMemo(() => Date.now(), [triggers]);
+  const hooksPrefix = useHooksPrefix();
 
   const load = () => {
     api.listTriggers().then((t) => { setTriggers(t); setLoadError(null); }).catch((e: unknown) => setLoadError(errorMessage(e)));
@@ -92,7 +94,7 @@ function TriggersSection() {
           <li key={t.id} className="flex items-center justify-between gap-2 py-1.5">
             <Button type="button" variant="link" className="block h-auto min-w-0 flex-1 p-0 text-left font-normal whitespace-normal text-base-content" onClick={() => setEditing({ trigger: structuredClone(t), isNew: false })}>
               <span className="font-mono">{t.id}</span> → {t.flowId}
-              <span className="text-xs font-normal text-base-content/60"> · {t.kind} · {summary(t, now)}</span>
+              <span className="text-xs font-normal text-base-content/60"> · {t.kind} · {summary(t, now, hooksPrefix)}</span>
             </Button>
             <Button variant="ghost" size="xs" className="text-error hover:text-error" type="button" onClick={() => remove(t.id)}>borrar</Button>
           </li>

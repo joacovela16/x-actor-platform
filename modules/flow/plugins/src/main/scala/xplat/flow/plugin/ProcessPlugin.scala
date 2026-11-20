@@ -59,7 +59,8 @@ object ProcessPlugin {
       inputs <- c.getOrElse[List[Port]]("inputs")(List(Port(Port.In)))
       outputs <- c.getOrElse[List[OutputDecl]]("outputs")(Nil)
       description <- c.getOrElse[String]("description")("")
-    } yield NodeDescriptor(kind, category, label, config, effects, ports = _ => ports, defaultOutputs = _ => outputs, inputs = _ => inputs, description = description)
+      durability <- c.getOrElse[Durability]("durability")(Durability.Any)
+    } yield NodeDescriptor(kind, category, label, config, effects, ports = _ => ports, defaultOutputs = _ => outputs, inputs = _ => inputs, description = description, durability = durability)
   }
 
   private implicit val declaredDecoder: Decoder[Declared] = Decoder.instance { c =>

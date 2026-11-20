@@ -158,4 +158,65 @@ class HookRoutesTest extends HttpSpec {
       } yield r.status shouldBe Status.Unauthorized
     }
   }
+
+  "the parameters of the path reach the inputs, and the most specific trigger serves the request" in withApp { app =>
+    val byId = trigger(t => sync(t.copy(id = "by-id", method = Some("GET"), path = Some("orders/{id}"), inputs = Map("approved" -> Json.True, "order" -> Json.fromString("${request.params.id}")))))
+    val fixed = trigger(t => sync(t.copy(id = "fixed", method = Some("GET"), path = Some("orders/latest"), inputs = Map("approved" -> Json.True, "order" -> Json.fromString("latest!")))))
+    for {
+      _ <- setup(app, byId)
+      _ <- app.put("/api/triggers/fixed", fixed.asJson)
+      one <- app.get("/hooks/orders/42")
+      latest <- app.get("/hooks/orders/latest")
+      clash <- app.put("/api/triggers/other", byId.copy(id = "other", path = Some("orders/{code}")).asJson)
+      bad <- app.put("/api/triggers/bad", byId.copy(id = "bad", path = Some("orders/x{id}")).asJson)
+    } yield {
+      one.json shouldBe Json.fromString("42")
+      latest.json shouldBe Json.fromString("latest!")
+      clash.status should not be Status.Ok
+      bad.status should not be Status.Ok
+    }
+  }
+
+  "the hooks may be served under another prefix, and then not under /hooks" in withApp { base =>
+    val app = base.withHooksPrefix("rest/v1")
+    for {
+      _ <- setup(app, trigger(sync))
+      moved <- app.post("/rest/v1/orders", json("""{"approved":true,"order":{"id":7}}"""))
+      old <- app.post("/hooks/orders", json("""{"approved":true,"order":{"id":7}}"""))
+      server <- app.get("/api/server")
+    } yield {
+      moved.status shouldBe Status.Created
+      old.status shouldBe Status.NotFound
+      server.json.hcursor.get[String]("hooksPrefix") shouldBe Right("rest/v1")
+    }
+  }
+
+  "an enabled ephemeral flow serves its ways in, in memory, and answers what its respond node says" in withApp { app =>
+    import xplat.flow.model._
+    import xplat.flow.nodes.{HttpInNode, RespondNode}
+    val req = List(OutputDecl("request", StatePath(List("request")), HttpInNode.RequestType))
+    val api = FlowDef(
+      "api",
+      "API",
+      List(
+        NodeDef("in", HttpInNode.Kind, json("""{"method":"GET","path":"items/{id}"}"""), req),
+        NodeDef("ok", RespondNode.Kind, json("""{"status":200,"body":"request.params.id"}"""))
+      ),
+      List(Edge("in", "ok")),
+      mode = FlowMode.Ephemeral
+    )
+    for {
+      saved <- app.save(api)
+      before <- app.get("/hooks/items/9")
+      _ <- app.deployments.set("api", enabled = true)
+      r <- app.get("/hooks/items/9")
+      instances <- app.engine.search(xplat.flow.engine.InstanceQuery())
+    } yield {
+      saved.status shouldBe Status.Ok
+      before.status shouldBe Status.NotFound
+      r.status shouldBe Status.Ok
+      r.json shouldBe Json.fromString("9")
+      instances.items shouldBe empty
+    }
+  }
 }

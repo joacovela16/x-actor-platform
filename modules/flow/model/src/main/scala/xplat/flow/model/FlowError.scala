@@ -162,6 +162,41 @@ object FlowError {
     def message = s"$place uses the entity '$entity', which does not exist"
   }
 
+  /** A node that waits or keeps a stream in an ephemeral flow, which lives in memory only. */
+  final case class NeedsDurableFlow(id: String, kind: String) extends FlowError {
+    val code = "needs-durable-flow"
+    val node: Option[String] = Some(id)
+    def message = s"node '$id' ($kind) needs a durable flow: it waits or keeps state that has to outlive a restart"
+  }
+
+  /** A node that is the way in of a request (`core.http-in`) in a durable flow. */
+  final case class NeedsEphemeralFlow(id: String, kind: String) extends FlowError {
+    val code = "needs-ephemeral-flow"
+    val node: Option[String] = Some(id)
+    def message = s"node '$id' ($kind) only works in an ephemeral flow"
+  }
+
+  /** A transient value that is badly declared: out of `transient.`, or in a flow that is ephemeral (where everything is). */
+  final case class InvalidTransient(name: String, reason: String) extends FlowError {
+    val code = "invalid-transient"
+    val node: Option[String] = None
+    def message = s"the transient value '$name' $reason"
+  }
+
+  /** A node that runs an ephemeral flow: those are run by the requests that reach them, not by other flows. */
+  final case class CallsEphemeralFlow(id: String, flowId: String) extends FlowError {
+    val code = "calls-ephemeral-flow"
+    val node: Option[String] = Some(id)
+    def message = s"node '$id' runs the flow '$flowId', which is ephemeral: only a request can run it"
+  }
+
+  /** A transient value given to a flow that does not declare it. */
+  final case class UnknownFlowTransient(id: String, name: String) extends FlowError {
+    val code = "unknown-flow-transient"
+    val node: Option[String] = Some(id)
+    def message = s"node '$id' gives the transient value '$name', which the flow it runs does not declare"
+  }
+
   implicit val encoder: Encoder[FlowError] = Encoder.instance { e =>
     val base = Json.obj(
       "code" -> Json.fromString(e.code),

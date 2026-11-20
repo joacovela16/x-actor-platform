@@ -32,9 +32,13 @@ abstract class HttpSpec extends AsyncFreeSpec with AsyncIOSpec with Matchers {
       val secrets: SecretStore[IO],
       val deployments: Deployments[IO],
       val drafts: FlowDrafts[IO],
-      entities: Option[EntityStore[IO]] = None
+      entities: Option[EntityStore[IO]] = None,
+      hooksPrefix: String = HookRoutes.DefaultPrefix
   ) {
-    private val routes = FlowHttp.routes[IO](engine, triggers, connections, secrets, deployments, drafts, entities = entities).orNotFound
+    private val routes = FlowHttp.routes[IO](engine, triggers, connections, secrets, deployments, drafts, entities = entities, hooksPrefix = hooksPrefix).orNotFound
+
+    /** The same app with the hooks under another prefix. */
+    def withHooksPrefix(prefix: String): App = new App(engine, triggers, connections, secrets, deployments, drafts, entities, prefix)
 
     def call(method: Method, uri: String, body: Option[Json] = None, headers: List[(String, String)] = Nil, rawBody: Option[String] = None): IO[Response] = {
       val base = Request[IO](method, Uri.unsafeFromString(uri)).putHeaders(headers.map { case (k, v) => Header.Raw(CIString(k), v) })

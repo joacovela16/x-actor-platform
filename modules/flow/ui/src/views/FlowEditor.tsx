@@ -448,7 +448,7 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
     try {
       const next = schedule.enabled ? await api.disableFlow(flowId) : await api.enableFlow(flowId);
       setSchedule(next);
-      toast(next.enabled ? 'Flujo habilitado: sus lanzadores cron se disparan' : 'Flujo deshabilitado', 'ok');
+      toast(next.enabled ? (doc?.mode === 'ephemeral' ? 'Flujo habilitado: sus rutas HTTP responden' : 'Flujo habilitado: sus lanzadores cron se disparan') : 'Flujo deshabilitado', 'ok');
     } catch (e) {
       toast(`No se pudo cambiar: ${errorMessage(e)}`, 'error');
     } finally {
@@ -522,6 +522,11 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
             </Badge>
           )}
           {dirty && <Badge variant="warning">sin guardar</Badge>}
+          {doc.mode === 'ephemeral' ? (
+            <Badge variant="secondary" title="Corre en memoria mientras se atiende una petición: sin instancia, sin journal, sin auditoría">efímero</Badge>
+          ) : (
+            <Badge variant="outline" title="Cada ejecución es una instancia en el journal, auditada">durable</Badge>
+          )}
           {schedule && (
             <Badge variant={enabled ? 'success' : 'outline'} title="Los lanzadores cron solo disparan con el flujo habilitado">
               {enabled ? 'habilitado' : 'deshabilitado'}
@@ -561,7 +566,15 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
               {hasDraft && (
                 <Button variant="ghost" type="button" onClick={discardDraft} disabled={saving}>Descartar borrador</Button>
               )}
-              <Button variant="outline" type="button" onClick={() => showBottom('run')}>Ejecutar</Button>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => showBottom('run')}
+                disabled={doc.mode === 'ephemeral'}
+                title={doc.mode === 'ephemeral' ? 'Un flujo efímero corre con las peticiones a sus nodos «HTTP in»; pruébalo con Test' : undefined}
+              >
+                Ejecutar
+              </Button>
               <Button variant="outline" type="button" onClick={() => showBottom('test')}>Test</Button>
               <Button variant="ghost" className="text-error hover:text-error" type="button" onClick={deleteFlow}>Eliminar</Button>
             </>
@@ -578,7 +591,7 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
       <aside className="editor-palette">
         <details open={window.matchMedia('(min-width: 900px)').matches}>
           <summary className="cursor-pointer py-1 font-semibold">Nodos</summary>
-          <Palette catalog={catalog} onAdd={(kind) => addNode(kind)} />
+          <Palette catalog={catalog} onAdd={(kind) => addNode(kind)} mode={doc.mode ?? 'durable'} />
         </details>
       </aside>
 

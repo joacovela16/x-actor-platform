@@ -95,6 +95,7 @@ object CronNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
+    durability = Durability.Durable,
     category = "Triggers",
     label = "Cron",
     description = "Without incoming edges it starts the flow on a schedule; with incoming edges it waits until the next time the expression matches.",

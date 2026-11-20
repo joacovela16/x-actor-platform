@@ -20,10 +20,11 @@ final class SubflowNode[F[_]: Applicative](runner: FlowRunner[F]) extends NodeTy
     input.params.as[SubflowNode.Params] match {
       case Left(error) => NodeOutput.failed(s"invalid configuration: ${error.message}").pure[F]
       case Right(params) =>
-        FlowRunner.collect(input.state, params.inputs) match {
-          case Left(problem) => NodeOutput.failed(problem).pure[F]
-          case Right(inputs) =>
-            runner.run(params.flowId, params.revision, inputs, params.waits, FlowRunner.Caller(input.instanceId, input.nodeId)).map {
+        (FlowRunner.collect(input.state, params.inputs), FlowRunner.collect(input.state, params.transient)) match {
+          case (Left(problem), _) => NodeOutput.failed(problem).pure[F]
+          case (_, Left(problem)) => NodeOutput.failed(problem).pure[F]
+          case (Right(inputs), Right(transient)) =>
+            runner.runWith(params.flowId, params.revision, inputs, transient, params.waits, FlowRunner.Caller(input.instanceId, input.nodeId)).map {
               case FlowRunner.Finished(outputs, child) => SubflowNode.withChild(NodeOutput.ok(outputs), child)
               case FlowRunner.Failed(reason, child)    => SubflowNode.withChild(NodeOutput.failed(s"flow '${params.flowId}' failed: $reason"), child)
             }
@@ -48,8 +49,12 @@ object SubflowNode {
     * @param inputs
     *   for each input of the called flow, the path in the state of this flow that fills it.
     */
-  final case class Params(flowId: String, revision: Option[Int] = None, waits: Boolean = true, inputs: Map[String, StatePath] = Map.empty) {
-    def call: FlowCall = FlowCall(flowId, revision, inputs, waits)
+  /** @param transient
+    *   for each transient value of the called flow, the path in this state that fills it: it reaches the called flow in memory
+    *   only (a token, for instance), never its journal.
+    */
+  final case class Params(flowId: String, revision: Option[Int] = None, waits: Boolean = true, inputs: Map[String, StatePath] = Map.empty, transient: Map[String, StatePath] = Map.empty) {
+    def call: FlowCall = FlowCall(flowId, revision, inputs, waits, transient)
   }
 
   object Params {
@@ -59,7 +64,8 @@ object SubflowNode {
         revision <- c.get[Option[Int]]("revision")
         waits <- c.getOrElse[Boolean]("wait")(true)
         inputs <- c.getOrElse[Map[String, StatePath]]("inputs")(Map.empty)
-      } yield Params(flowId, revision, waits, inputs)
+        transient <- c.getOrElse[Map[String, StatePath]]("transient")(Map.empty)
+      } yield Params(flowId, revision, waits, inputs, transient)
     }
   }
 
@@ -73,7 +79,8 @@ object SubflowNode {
         ConfigSchema.Field("flowId", DataType.Str, description = Some("The flow to run")),
         ConfigSchema.Field("revision", DataType.Num, required = false, description = Some("Revision of the flow; the latest if empty")),
         ConfigSchema.Field("wait", DataType.Bool, required = false, default = Some(Json.True), description = Some("Wait for the flow to end and take its outputs")),
-        ConfigSchema.Field("inputs", DataType.AnyJson, required = false, default = Some(Json.obj()), description = Some("Input of the flow -> path in this state that fills it"))
+        ConfigSchema.Field("inputs", DataType.AnyJson, required = false, default = Some(Json.obj()), description = Some("Input of the flow -> path in this state that fills it (kept in its journal)")),
+        ConfigSchema.Field("transient", DataType.AnyJson, required = false, default = Some(Json.obj()), description = Some("Transient value of the flow -> path in this state that fills it (in memory only, never in its journal)"))
       )
     ),
     // Whatever the called flow does is done for real, so in test mode the node is simulated like any other that writes.
