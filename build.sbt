@@ -487,6 +487,25 @@ lazy val flowPluginExample = (project in file("./modules/flow/plugin-example"))
     }.taskValue
   )
 
+/** The logger plugin: a `logger.log@1` node that writes to the server's log. `reStart` installs it in `flow-data/plugins`. */
+lazy val flowPluginLogger = (project in file("./modules/flow/plugin-logger"))
+  .dependsOn(flowNodesApi.jvm % Provided, flowNodesTestkit % Test)
+  .settings(
+    name := "xplat-flow-plugin-logger",
+    sharedSettings,
+    publish / skip := true,
+    // The server gives the plugins slf4j (its class loader is their parent).
+    libraryDependencies += "org.slf4j" % "slf4j-api" % Dependencies.Versions.slf4j % Provided,
+    Test / resourceGenerators += Def.task {
+      val jar = (Compile / packageBin).value
+      val file = (Test / resourceManaged).value / "plugin.jar.path"
+      IO.write(file, jar.getAbsolutePath)
+      val manifest = (Test / resourceManaged).value / "plugin.manifest.path"
+      IO.write(manifest, (baseDirectory.value / "flow-plugin.json").getAbsolutePath)
+      Seq(file, manifest)
+    }.taskValue
+  )
+
 /** For whoever writes a plugin: `PluginHarness` loads it as the server does (its own class loader, kinds renamed, references
   * resolved, or its process started) and `PluginContract` is the suite every plugin should pass. A plugin adds it `% Test`.
   */
@@ -510,6 +529,10 @@ lazy val flowNodesTestkit = (project in file("./modules/flow/nodes-testkit"))
 val flowUiBuild = taskKey[Seq[File]]("Builds the UI of the flow module with bun/npm and lists the files for the classpath under /public")
 
 /** The standalone flow server: `AppIO`, the only place that names `IO`. `flowServer/assembly` builds an executable jar. */
+val flowPluginsInstall = taskKey[Unit]("Installs the plugins of the repository in flow-data/plugins for reStart.")
+
+val flowDockerUp = taskKey[Unit]("Brings up the flow server's development services with docker compose.")
+
 lazy val flowServer = (project in file("./modules/flow/server"))
   .dependsOn(flowHttp, flowNodesQueue, flowNodesStream, flowNodesScript, flowNodesScala, flowNodesDb, flowNodesMongo, flowNodesHttp, flowNodesAi, flowPlugins, sqlitePersistence, mongoPersistence)
   .settings(
@@ -569,6 +592,29 @@ lazy val flowServer = (project in file("./modules/flow/server"))
       }
     },
     Compile / resourceGenerators += flowUiBuild.taskValue,
+    // `reStart` first brings up the services the nodes use (Redis, MongoDB, Postgres, Kafka, Artemis) with
+    // docker compose; `up -d --wait` does nothing when they are already running. FLOW_DOCKER_SKIP=true skips it.
+    flowDockerUp := {
+      import scala.sys.process._
+      val log = streams.value.log
+      val compose = baseDirectory.value / "docker" / "compose.yml"
+      val skip = sys.props.get("flow.docker.skip").orElse(sys.env.get("FLOW_DOCKER_SKIP")).contains("true")
+      if (skip) log.info("flow docker: skipped (FLOW_DOCKER_SKIP)")
+      else {
+        val cmd = Seq("docker", "compose", "-f", compose.getPath, "up", "-d", "--wait")
+        val code = scala.util.Try(Process(cmd).!(ProcessLogger(l => log.info(s"[docker] $l"), l => log.info(s"[docker] $l")))).getOrElse(-1)
+        if (code != 0) log.warn(s"flow docker: '${cmd.mkString(" ")}' failed (exit $code); the server starts anyway")
+      }
+    },
+    // And installs the logger plugin (jar and manifest) in modules/flow/server/flow-data/plugins/logger: reStart runs there, and the server looks in flow-data/plugins by default.
+    flowPluginsInstall := {
+      val jar = (flowPluginLogger / Compile / packageBin).value
+      val dir = baseDirectory.value / "flow-data" / "plugins" / "logger"
+      IO.delete(dir)
+      IO.copyFile(jar, dir / "flow-plugin-logger.jar")
+      IO.copyFile((flowPluginLogger / baseDirectory).value / "flow-plugin.json", dir / "flow-plugin.json")
+    },
+    reStart := reStart.dependsOn(flowDockerUp, flowPluginsInstall).evaluated,
     // `~flowServer/reStart` also restarts when the UI changes (flowUiBuild rebuilds it on the way).
     watchSources ++= {
       val ui = (ThisBuild / baseDirectory).value / "modules" / "flow" / "ui"
@@ -636,6 +682,7 @@ lazy val root = (project in file("."))
     flowNodesScala,
     flowNodesTestkit,
     flowPluginExample,
+    flowPluginLogger,
     flowServer,
     examples
   )
