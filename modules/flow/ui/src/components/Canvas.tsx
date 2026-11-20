@@ -2,6 +2,7 @@ import { newerMajor } from '@/lib/plugins';
 import { categoryClass } from '../lib/category';
 import {
   BaseEdge,
+  type Connection,
   Background,
   Controls,
   EdgeLabelRenderer,
@@ -23,7 +24,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CatalogEntry, FlowDef, NodeRole, SideEffects } from '../api/types';
 import type { NodeShape } from '../hooks/usePorts';
 import { ERROR_PORT, edgeKey } from '../graph/graph';
@@ -451,24 +452,30 @@ function Board(p: Props) {
     [p.flow.edges, p.trace, p.edgeClasses, p.shapes, p.edgeProblems, p.running, p.readOnly, selectedEdges, p.elementTypes],
   );
 
-  const onNodesChange = (changes: NodeChange<FNode>[]) => {
+  // Los handlers que recibe <ReactFlow> tienen que ser estables: cada prop que cambia de identidad se copia a su store en un
+  // efecto, eso vuelve a renderizar el lienzo, y mientras se arrastra una conexión el ciclo no se corta (React #185).
+  // Leen las props por ref.
+  const pRef = useRef(p);
+  pRef.current = p;
+
+  const onNodesChange = useCallback((changes: NodeChange<FNode>[]) => {
     applyNodeChanges(changes); // posiciones, medidas y selección viven aquí durante el arrastre
     const removed: string[] = [];
     for (const c of changes) {
       if (c.type === 'remove') removed.push(c.id);
-      if (c.type === 'select' && c.selected) p.onSelect(c.id);
+      if (c.type === 'select' && c.selected) pRef.current.onSelect(c.id);
     }
-    if (removed.length) p.onRemoveNodes(removed);
-  };
+    if (removed.length) pRef.current.onRemoveNodes(removed);
+  }, [applyNodeChanges]);
 
   // Al soltar se confirma la posición en el modelo (una sola actualización del flujo por arrastre).
-  const onNodeDragStop = (_: unknown, __: FNode, dragged: FNode[]) => {
+  const onNodeDragStop = useCallback((_: unknown, __: FNode, dragged: FNode[]) => {
     const moved: Record<string, { x: number; y: number }> = {};
     for (const n of dragged) moved[n.id] = { x: n.position.x, y: n.position.y };
-    if (Object.keys(moved).length) p.onMove(moved);
-  };
+    if (Object.keys(moved).length) pRef.current.onMove(moved);
+  }, []);
 
-  const onEdgesChange = (changes: EdgeChange<FEdge>[]) => {
+  const onEdgesChange = useCallback((changes: EdgeChange<FEdge>[]) => {
     const selects = changes.filter((c) => c.type === 'select');
     if (selects.length)
       setSelectedEdges((prev) => {
@@ -477,8 +484,21 @@ function Board(p: Props) {
         return next;
       });
     const removed = changes.flatMap((c) => (c.type === 'remove' ? [c.id] : []));
-    if (removed.length) p.onRemoveEdges(removed);
-  };
+    if (removed.length) pRef.current.onRemoveEdges(removed);
+  }, []);
+
+  const onConnect = useCallback((c: Connection) => {
+    if (!c.source || !c.target) return;
+    const port = c.sourceHandle ?? 'out';
+    const input = c.targetHandle ?? 'in';
+    if (c.source === c.target) return pRef.current.onMessage('Un nodo no puede conectarse consigo mismo.');
+    const err = pRef.current.onConnect(c.source, port, c.target, input);
+    if (err) pRef.current.onMessage(err);
+  }, []);
+
+  const onSelectionChange = useCallback(({ nodes: sel }: { nodes: FNode[] }) => pRef.current.onSelectionChange?.(sel.map((n) => n.id)), []);
+  const onPaneClick = useCallback(() => pRef.current.onSelect(null), []);
+  const onNodeClick = useCallback((_: unknown, node: FNode) => pRef.current.onNodeClick?.(node.id), []);
 
   return (
     <div
@@ -505,22 +525,15 @@ function Board(p: Props) {
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
-        onSelectionChange={({ nodes: sel }) => p.onSelectionChange?.(sel.map((n) => n.id))}
-        onConnect={(c) => {
-          if (!c.source || !c.target) return;
-          const port = c.sourceHandle ?? 'out';
-          const input = c.targetHandle ?? 'in';
-          if (c.source === c.target) return p.onMessage('Un nodo no puede conectarse consigo mismo.');
-          const err = p.onConnect(c.source, port, c.target, input);
-          if (err) p.onMessage(err);
-        }}
-        onPaneClick={() => p.onSelect(null)}
+        onSelectionChange={onSelectionChange}
+        onConnect={onConnect}
+        onPaneClick={onPaneClick}
         deleteKeyCode={p.readOnly ? null : ['Backspace', 'Delete']}
         nodesDraggable={!p.readOnly}
         nodesConnectable={!p.readOnly}
-        onNodeClick={(_, node) => p.onNodeClick?.(node.id)}
+        onNodeClick={onNodeClick}
         fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+        fitViewOptions={FIT}
         minZoom={0.3}
         proOptions={{ hideAttribution: false }}
       >
