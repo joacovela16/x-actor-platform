@@ -28,16 +28,24 @@ object HttpInNode {
 
   val Methods: List[String] = List("GET", "POST", "PUT", "PATCH", "DELETE")
 
-  final case class Params(method: String = "GET", path: String = "") {
+  /** @param body
+    *   `json`: the body is read whole before the run and is in the state (JSON, or the text if it is not JSON). `stream`: it is
+    *   not read, the state has a handle in its place, and a `stream.source.body` node reads it when the flow gets to it.
+    */
+  final case class Params(method: String = "GET", path: String = "", body: String = "json") {
     def httpMethod: String = method.toUpperCase
+    def streamsBody: Boolean = body == "stream"
   }
+
+  val BodyModes: List[String] = List("json", "stream")
 
   object Params {
     implicit val decoder: Decoder[Params] = Decoder.instance { c =>
       for {
         method <- c.getOrElse[String]("method")("GET")
         path <- c.getOrElse[String]("path")("")
-      } yield Params(method, path)
+        body <- c.getOrElse[String]("body")("json")
+      } yield Params(method, path, body)
     }
   }
 
@@ -82,7 +90,8 @@ object HttpInNode {
     config = ConfigSchema(
       List(
         ConfigSchema.Field("method", DataType.Str, required = false, default = Some(Json.fromString("GET")), oneOf = Methods.map(Json.fromString), description = Some("HTTP method")),
-        ConfigSchema.Field("path", DataType.Str, description = Some("Path under the prefix of the hooks, such as orders/{id}"))
+        ConfigSchema.Field("path", DataType.Str, description = Some("Path under the prefix of the hooks, such as orders/{id}")),
+        ConfigSchema.Field("body", DataType.Str, required = false, default = Some(Json.fromString("json")), oneOf = BodyModes.map(Json.fromString), description = Some("json: read whole, into request.body; stream: left unread for a Request body node (a file, NDJSON...)"))
       )
     ),
     sideEffects = SideEffects.Pure,
@@ -94,6 +103,7 @@ object HttpInNode {
         case Left(e) => List(e)
         case Right(p) =>
           (if (Methods.contains(p.httpMethod)) Nil else List(s"unknown method '${p.method}'")) ++
+            (if (BodyModes.contains(p.body)) Nil else List(s"unknown body '${p.body}': ${BodyModes.mkString(", ")}")) ++
             (if (HookPath.split(p.path).isEmpty) List("the path is empty") else HookPath.parse(p.path).left.toOption.toList.flatten)
       }
   )

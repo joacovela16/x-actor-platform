@@ -1,5 +1,6 @@
 package xplat.flow.mongo
 
+import xplat.flow.mongo.api.MongoPool
 import xplat.flow.nodes.ConnectionKind
 import cats.effect.{Async, Resource}
 import xplat.flow.model.NodeCatalog
@@ -25,11 +26,15 @@ object MongoNodes {
   def nodes[F[_]](connections: Connections[F], pool: MongoPool[F])(implicit A: Async[F]): List[NodeType[F]] =
     List(new FindNode[F](connections, pool), new AggregateNode[F](connections, pool), new InsertNode[F](connections, pool), new UpdateNode[F](connections, pool), new DeleteNode[F](connections, pool))
 
-  /** The stream source of these nodes (MongoSource), for the plugin `stream`, on the clients of the server. */
+  /** The stream source of these nodes (MongoSource), for the plugin `stream`: it uses the pool of the plugin `mongo`
+    * (or the clients of the server, without a global container). */
   val streamExtra: StreamPlugin.Extra = new StreamPlugin.Extra {
-    def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = List(new MongoSource[F](context.connections, MongoPool.on[F](context.clients)))
+    def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = {
+      val pool = context.services.fold(MongoPools.on[F](context.clients))(MongoPools.published[F](_))
+      List(new MongoSource[F](context.connections, pool))
+    }
   }
 
   def resource[F[_]](connections: Connections[F])(implicit A: Async[F]): Resource[F, List[NodeType[F]]] =
-    MongoPool.make[F].map(pool => nodes[F](connections, pool))
+    MongoPools.make[F].map(pool => nodes[F](connections, pool))
 }

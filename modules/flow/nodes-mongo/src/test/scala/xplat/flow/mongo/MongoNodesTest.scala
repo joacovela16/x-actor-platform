@@ -1,5 +1,6 @@
 package xplat.flow.mongo
 
+import xplat.flow.mongo.api.MongoPool
 import cats.effect.testing.scalatest.AsyncIOSpec
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref, Resource}
@@ -58,7 +59,7 @@ class MongoNodesTest extends AsyncFreeSpec with AsyncIOSpec with Matchers {
       case Some((c, _)) =>
         val db = "t" + UUID.randomUUID().toString.take(8)
         val conn = Connections.Resolved("main", MongoKinds.Mongo, Json.obj("host" -> Json.fromString(c.host), "port" -> Json.fromInt(c.port), "database" -> Json.fromString(db)), Map.empty)
-        MongoPool.make[IO].map(new Env(_, conn)).use(f)
+        MongoPools.make[IO].map(new Env(_, conn)).use(f)
     }
 
   private def seed(env: Env): IO[Unit] =

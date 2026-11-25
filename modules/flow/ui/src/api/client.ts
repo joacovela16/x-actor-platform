@@ -5,6 +5,9 @@ import { normalizeInstanceSummary, normalizeTrail } from '../graph/audit';
 
 const BASE = '/api';
 
+/** Lo emite una llamada que responde 401: la sesión venció o no hay; la UI muestra el ingreso. */
+export const UNAUTHORIZED_EVENT = 'flow:unauthorized';
+
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
     super(`HTTP ${status}`);
@@ -41,6 +44,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       data = text;
     }
   }
+  if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   if (!res.ok) throw new ApiError(res.status, data);
   return data as T;
 }
@@ -55,6 +59,9 @@ export type EntitySaveResult =
 const enc = encodeURIComponent;
 
 export const api = {
+  me: () => request<{ user: string | null; required: boolean }>('GET', '/auth/me'),
+  login: (username: string, password: string) => request<{ user: string }>('POST', '/auth/login', { username, password }),
+  logout: () => request<unknown>('POST', '/auth/logout'),
   health: () => request<Health>('GET', '/health'),
   /** Cómo está configurado el servidor: por ahora, el prefijo bajo el que sirve los triggers HTTP. */
   server: () => request<{ hooksPrefix: string }>('GET', '/server'),

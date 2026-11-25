@@ -1,5 +1,6 @@
 package xplat.flow.server
 
+import xplat.di.Container
 import xplat.flow.nodes.ConnectionKind
 import cats.effect.{Async, Deferred, Resource}
 import cats.effect.std.Console
@@ -33,21 +34,26 @@ import scala.concurrent.duration._
 object FlowServer {
 
   /** The plugins that come with the server: every kind of node it has. */
-  private def builtins(config: ServerConfig): List[PluginLoader.Builtin] = {
+  private[server] def builtins(config: ServerConfig): List[PluginLoader.Builtin] = {
     val cassettes = config.aiCassettes match {
       case ServerConfig.AiCassettes.Off         => Cassettes.Mode.Off
       case ServerConfig.AiCassettes.Record(dir) => Cassettes.Mode.Record(dir)
       case ServerConfig.AiCassettes.Replay(dir) => Cassettes.Mode.Replay(dir)
     }
     List(
-      PluginLoader.Builtin(CorePlugin.Name, new CorePlugin),
+      PluginLoader.Builtin(CorePlugin.Name, new CorePlugin)
+    ) ++ xplat.flow.engine.StatePlugin.Names.map(n => PluginLoader.Builtin(n, new xplat.flow.engine.StatePlugin(n))) ++ List(
       PluginLoader.Builtin(EntityPlugin.Name, new EntityPlugin),
       PluginLoader.Builtin(ScriptPlugin.Name, new ScriptPlugin(scala = config.scalaNodes)),
       PluginLoader.Builtin(DbPlugin.Name, new DbPlugin),
       PluginLoader.Builtin(MongoPlugin.Name, new MongoPlugin),
       PluginLoader.Builtin(HttpPlugin.Name, new HttpPlugin),
+      PluginLoader.Builtin(xplat.flow.data.DataPlugin.Name, new xplat.flow.data.DataPlugin),
+      PluginLoader.Builtin(xplat.flow.data.CryptoPlugin.Name, new xplat.flow.data.CryptoPlugin),
+      PluginLoader.Builtin(xplat.flow.notify.NotifyPlugin.Name, new xplat.flow.notify.NotifyPlugin),
+      PluginLoader.Builtin(xplat.flow.s3.S3Plugin.Name, new xplat.flow.s3.S3Plugin(Some(config.dataDir.resolve("files")))),
       PluginLoader.Builtin(QueuePlugin.Name, new QueuePlugin),
-      PluginLoader.Builtin(StreamPlugin.Name, new StreamPlugin(extra = StreamPlugin.Extra.all(ScriptNodes.streamExtra, MongoNodes.streamExtra, DbNodes.streamExtra))),
+      PluginLoader.Builtin(StreamPlugin.Name, new StreamPlugin(extra = StreamPlugin.Extra.all(ScriptNodes.streamExtra, MongoNodes.streamExtra, DbNodes.streamExtra, xplat.flow.data.DataNodes.streamExtra), files = Some(config.dataDir.resolve("files")))),
       PluginLoader.Builtin(AiPlugin.Name, new AiPlugin(cassettes)),
       PluginLoader.Builtin(xplat.flow.auth.AuthPlugin.Name, new xplat.flow.auth.AuthPlugin)
     )
@@ -102,6 +108,8 @@ object FlowServer {
       // Traces, when there is a collector to send them to: made from the audit of the instances, sent by OTLP.
       tracing <- config.otel.traverse(o => OtlpTraces.resource[F](o).evalMap(FlowTracing.make[F](_)))
       _ <- Resource.eval(config.otel.traverse_(o => Console[F].println(s"traces go to ${o.endpoint} as '${o.service}'")))
+      // The server's container of services: each run of a flow gets a scope of it, with what is only of that run (see RunScope).
+      services <- Container[F]
       plugins <- PluginLoader.load[F](
         PluginLoader.Settings(config.pluginsDirectory, config.pluginsStrict),
         FlowPlugin.Context[F](
@@ -111,7 +119,8 @@ object FlowServer {
           metrics,
           entitiesLater.get.flatten,
           tracing.fold(Traces.none[F])(t => t),
-          nodeState
+          nodeState,
+          Some(services)
         ),
         ConnectionKind.defaults.map(_.kind).toSet,
         line => Console[F].errorln(line),
@@ -157,7 +166,9 @@ object FlowServer {
           metrics = Some(metrics),
           types = Some(types),
           coreNodes = false,
-          observer = Some(FlowObserver.all[F](flowMetrics :: tracing.toList))
+          observer = Some(FlowObserver.all[F](flowMetrics :: tracing.toList)),
+          services = Some(services),
+          runServices = plugins.perRun
         )
       )
       _ <- Resource.eval(runnerLater.complete(engine.runner))
@@ -187,11 +198,17 @@ object FlowServer {
         // The dead letters of the stream segments, and publishing them again to the queue they came from.
         extra = Some(DeadLetterRoutes[F](engine, named, PublisherPool.on[F](clients, PublisherFactory.connectors[F])))
       )
+      secret <- Resource.eval(Async[F].delay(config.sessionSecret.fold { val b = new Array[Byte](32); new java.security.SecureRandom().nextBytes(b); b }(_.getBytes("UTF-8"))))
+      guarded <- Resource.eval(UiAuth[F](UiAuth.Config(config.users, secret, secure = config.secureCookie), routes))
+      _ <- Resource.eval(
+        if (config.users.isEmpty) Console[F].println("WARNING: no users (--users / FLOW_USERS): the UI and the API are open to anyone who reaches the server")
+        else Console[F].println(s"login required: ${config.users.size} user(s)")
+      )
       server <- EmberServerBuilder
         .default[F]
         .withHost(host)
         .withPort(port)
-        .withHttpApp(routes.orNotFound)
+        .withHttpApp(guarded.orNotFound)
         // Streams of events that are open should not keep a stop waiting.
         .withShutdownTimeout(3.seconds)
         .build

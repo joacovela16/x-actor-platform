@@ -13,7 +13,8 @@ import org.http4s.{Header, HttpRoutes, Request, Response, Status}
 import org.typelevel.ci.CIString
 import xplat.flow.engine._
 import xplat.flow.model.StatePath
-import xplat.flow.nodes.{HttpInNode, RespondNode, Traces}
+import xplat.di.{Key, Service}
+import xplat.flow.nodes.{HttpInNode, ReadOnce, RequestBody, RespondNode, RunScope, Traces}
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.UUID
@@ -125,11 +126,23 @@ object HookRoutes {
 
     def headersOf(req: Request[F]): Map[String, String] = req.headers.headers.map(h => h.name.toString.toLowerCase -> h.value).toMap
 
-    /** Runs the ephemeral flow of the endpoint, in memory, and answers what its first `core.respond` describes. */
-    def serveEphemeral(endpoint: EphemeralEndpoints.Endpoint, params: Map[String, String], req: Request[F], path: String, body: Array[Byte]): F[Response[F]] = {
-      val request = HookRequest.json(req.method.name, path, req.params, headersOf(req), parseBody(body), params)
+    /** Runs the ephemeral flow of the endpoint, in memory, and answers what its first `core.respond` describes. With `body: stream`
+      * the body is not read here: the run gets a handle, and a `stream.source.body` node reads it, if the flow gets to one.
+      */
+    def serveEphemeral(endpoint: EphemeralEndpoints.Endpoint, params: Map[String, String], req: Request[F], path: String): F[Response[F]] = {
       val id = s"${endpoint.flow.id}:${UUID.randomUUID()}"
-      engine.runEphemeral(endpoint.flow, endpoint.nodeId, Json.obj(HttpInNode.RequestKey -> request), id).flatMap { r =>
+      // A body that is streamed goes, unread, into the container of the run; the state has a handle in its place.
+      val given: F[(Json, List[Service[F]])] =
+        if (endpoint.streamsBody) {
+          val contentType = req.headers.get(CIString("Content-Type")).map(_.head.value)
+          ReadOnce.of[F, RequestBody[F]](RequestBody(req.body, contentType, req.contentLength), "the body of the request").map { once =>
+            RequestBody.handle(contentType, req.contentLength) -> List(Key.declare(RunScope.RequestBody[F]).pure[F](once))
+          }
+        } else req.body.compile.to(Array).map(b => parseBody(b) -> Nil)
+      given.flatMap { case (body, services) =>
+        val request = HookRequest.json(req.method.name, path, req.params, headersOf(req), body, params)
+        engine.runEphemeral(endpoint.flow, endpoint.nodeId, Json.obj(HttpInNode.RequestKey -> request), id, services)
+      }.flatMap { r =>
         r.first(RespondNode.Kind).flatMap(s => endpoint.flow.nodes.find(_.id == s.nodeId)).map(_.params.as[RespondNode.Params]) match {
           case Some(Right(p)) => responseOf(p, r.state)
           case _ if r.status == InstanceState.Status.Succeeded => Async[F].pure(Response[F](Status.NoContent))
@@ -177,7 +190,7 @@ object HookRoutes {
           }
           (trigger, endpoint) match {
             case (_, Some((e, params))) if ephemeralFirst =>
-              req.body.compile.to(Array).flatMap(body => serveEphemeral(e, params, req, path, body))
+              serveEphemeral(e, params, req, path)
             case (Some((trigger, params)), _) =>
               req.body.compile.to(Array).flatMap { body =>
                 HookAuth.check[F](trigger.auth, name => req.headers.get(CIString(name)).map(_.head.value), body, secrets).flatMap {

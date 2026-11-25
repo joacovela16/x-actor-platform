@@ -69,6 +69,11 @@ object AuditEntry {
     final case class Scheduled(fireAt: Long) extends Decision {
       val reason = "scheduled"
     }
+
+    /** It waits for the signal `name`, until `timeoutAt` if it has one. */
+    final case class AwaitingSignal(name: String, timeoutAt: Option[Long]) extends Decision {
+      val reason = "awaiting-signal"
+    }
   }
 
   /** In a simulation: how the node was answered (`ran`, `mocked` or `simulated`) and the mock that answered, if any. */
@@ -184,6 +189,7 @@ object AuditEntry {
     case d: Decision.DeadBranch  => tagged("reason", d.reason, deriveEncoder[Decision.DeadBranch].apply(d))
     case d: Decision.WaitingJoin => tagged("reason", d.reason, deriveEncoder[Decision.WaitingJoin].apply(d))
     case d: Decision.Scheduled   => tagged("reason", d.reason, deriveEncoder[Decision.Scheduled].apply(d))
+    case d: Decision.AwaitingSignal => tagged("reason", d.reason, deriveEncoder[Decision.AwaitingSignal].apply(d))
   }
   implicit val decisionDecoder: Decoder[Decision] = Decoder.instance { c =>
     c.get[String]("reason").flatMap {
@@ -191,6 +197,7 @@ object AuditEntry {
       case "skipped-dead-branch"   => deriveDecoder[Decision.DeadBranch].apply(c)
       case "waiting-join"          => deriveDecoder[Decision.WaitingJoin].apply(c)
       case "scheduled"             => deriveDecoder[Decision.Scheduled].apply(c)
+      case "awaiting-signal"       => deriveDecoder[Decision.AwaitingSignal].apply(c)
       case other                   => Left(DecodingFailure(s"unknown decision '$other'", c.history))
     }
   }

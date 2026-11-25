@@ -8,10 +8,12 @@ import xplat.flow.queue.{ConsumerFactory, PublisherFactory, PublisherPool}
   * with publishers of its own (on the clients of the server), runs flows with the runner of the context and reports how segments
   * go to its metrics.
   *
+  * @param files
+  *   the directory under which `stream.sink.file` writes; none, it fails.
   * @param extra
   *   kinds of stream node made elsewhere that segments can contain too (`stream.script`).
   */
-final class StreamPlugin(extra: StreamPlugin.Extra = StreamPlugin.Extra.none, settings: SegmentNode.Settings = SegmentNode.Settings()) extends FlowPlugin {
+final class StreamPlugin(extra: StreamPlugin.Extra = StreamPlugin.Extra.none, settings: SegmentNode.Settings = SegmentNode.Settings(), files: Option[java.nio.file.Path] = None) extends FlowPlugin {
   override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
     Resource.pure(
       FlowPlugin.Installed(
@@ -24,7 +26,8 @@ final class StreamPlugin(extra: StreamPlugin.Extra = StreamPlugin.Extra.none, se
           settings,
           extra[F](context),
           Some(context.traces),
-          Some(context.state)
+          Some(context.state),
+          files
         )
       )
     )

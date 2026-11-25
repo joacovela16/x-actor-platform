@@ -254,11 +254,17 @@ lazy val circeCodec = crossProject(JVMPlatform, JSPlatform)
     libraryDependencies ++= Seq(Dependencies.Compile.circeCore.value, Dependencies.Compile.circeParser.value, Dependencies.Compile.circeGeneric.value % Test)
   )
 
-lazy val di = (project in file("./modules/core/di"))
+/** The containers of services: on the JVM and on Scala.js, since the plugin API (`flow-nodes-api`) is on both. */
+lazy val di = crossProject(JVMPlatform, JSPlatform)
+  .crossType(CrossType.Pure)
+  .withoutSuffixFor(JVMPlatform)
+  .in(file("./modules/core/di"))
+  .settings(sharedSettings)
+  .jvmSettings(jvmSettings)
   .settings(
     name := "xplat-di",
-    commonsSettings,
-    libraryDependencies += Dependencies.Compile.catsEffects.value
+    // The code that differs between Scala 2 and 3 (`Dep`), next to the shared `src`.
+    Compile / unmanagedSourceDirectories += baseDirectory.value.getParentFile / "src" / "main" / s"scala-${scalaBinaryVersion.value.takeWhile(_ != '.')}"
   )
 
 lazy val flowModel = crossProject(JVMPlatform, JSPlatform)
@@ -298,6 +304,9 @@ lazy val flowNodesApi = crossProject(JVMPlatform, JSPlatform)
   .in(file("./modules/flow/nodes-api"))
   .settings(sharedSettings)
   .jvmSettings(jvmSettings, platformSources("jvm"))
+  // The container of each run of a flow (see `RunScope`) is JVM only, as the engine.
+  .dependsOn(di)
+  .jvmSettings(libraryDependencies += Dependencies.Compile.catsFS2.value)
   .jsSettings(platformSources("js"))
   .dependsOn(flowModel, flowEntity)
   .settings(
@@ -419,8 +428,19 @@ lazy val flowNodesDb = (project in file("./modules/flow/nodes-db"))
   * sync driver, with a client for each named `mongodb` connection, and the change streams that `queue` triggers on a `mongodb`
   * connection read. Optional: the server adds them.
   */
+/** What the plugin `mongo` publishes for other plugins: the key and the type of its pool (`MongoKeys`). A plugin that uses them
+  * depends on this module (`Provided` in a jar plugin) and requires `mongo`.
+  */
+lazy val flowNodesMongoApi = (project in file("./modules/flow/nodes-mongo-api"))
+  .dependsOn(flowNodesApi.jvm)
+  .settings(
+    name := "xplat-flow-nodes-mongo-api",
+    commonsSettings,
+    libraryDependencies += Dependencies.Compile.mongoDriver
+  )
+
 lazy val flowNodesMongo = (project in file("./modules/flow/nodes-mongo"))
-  .dependsOn(flowHttp, flowNodesStream, coreConnectors, persistenceTestkit % Test)
+  .dependsOn(flowNodesMongoApi, flowHttp, flowNodesStream, coreConnectors, flowPlugins % Test, persistenceTestkit % Test)
   .settings(
     name := "xplat-flow-nodes-mongo",
     commonsSettings,
@@ -436,6 +456,33 @@ lazy val flowNodesHttp = (project in file("./modules/flow/nodes-http"))
   .settings(
     name := "xplat-flow-nodes-http",
     commonsSettings
+  )
+
+/** The nodes of data and crypto (`data.validate`, `data.parse`, `crypto.hmac`...) and the CSV stream operators. */
+lazy val flowNodesData = (project in file("./modules/flow/nodes-data"))
+  .dependsOn(flowNodesStream, flowNodesTestkit % Test)
+  .settings(
+    name := "xplat-flow-nodes-data",
+    commonsSettings,
+    libraryDependencies += "org.yaml" % "snakeyaml" % "2.0"
+  )
+
+/** The nodes that notify: email (SMTP), Slack and webhooks. */
+lazy val flowNodesNotify = (project in file("./modules/flow/nodes-notify"))
+  .dependsOn(flowNodesCore.jvm, flowNodesApi.jvm, flowNodesTestkit % Test)
+  .settings(
+    name := "xplat-flow-nodes-notify",
+    commonsSettings,
+    libraryDependencies += Dependencies.Compile.circeParser.value
+  )
+
+/** The nodes of S3 buckets (and MinIO, R2...), signed with SigV4 over the HTTP client of the JDK. */
+lazy val flowNodesS3 = (project in file("./modules/flow/nodes-s3"))
+  .dependsOn(flowNodesCore.jvm, flowNodesApi.jvm, flowNodesTestkit % Test)
+  .settings(
+    name := "xplat-flow-nodes-s3",
+    commonsSettings,
+    libraryDependencies += Dependencies.Compile.circeParser.value
   )
 
 /** The auth nodes (`auth.pac4j`): authenticate a request with pac4j (JWT with the JWKS of an issuer, or a shared secret). Optional:
@@ -545,7 +592,7 @@ val flowPluginsInstall = taskKey[Unit]("Installs the plugins of the repository i
 val flowDockerUp = taskKey[Unit]("Brings up the flow server's development services with docker compose.")
 
 lazy val flowServer = (project in file("./modules/flow/server"))
-  .dependsOn(flowHttp, flowNodesQueue, flowNodesStream, flowNodesScript, flowNodesScala, flowNodesDb, flowNodesMongo, flowNodesHttp, flowNodesAi, flowNodesAuth, flowPlugins, sqlitePersistence, mongoPersistence)
+  .dependsOn(flowHttp, flowNodesQueue, flowNodesStream, flowNodesScript, flowNodesScala, flowNodesDb, flowNodesMongo, flowNodesHttp, flowNodesAi, flowNodesAuth, flowNodesData, flowNodesNotify, flowNodesS3, flowPlugins, sqlitePersistence, mongoPersistence)
   .settings(
     name := "xplat-flow-server",
     commonsSettings,
@@ -636,7 +683,7 @@ lazy val flowServer = (project in file("./modules/flow/server"))
 
 /** Runnable examples, the same as in the README. Not published. */
 lazy val examples = (project in file("./modules/examples"))
-  .dependsOn(ioSharding, sqlitePersistence, postgresPersistence, di, kafkaConnector, activemqConnector, redisConnector, circeCodec.jvm)
+  .dependsOn(ioSharding, sqlitePersistence, postgresPersistence, di.jvm, kafkaConnector, activemqConnector, redisConnector, circeCodec.jvm)
   .settings(
     name := "xplat-examples",
     commonsSettings,
@@ -665,7 +712,8 @@ lazy val root = (project in file("."))
     postgresPersistence,
     mariadbPersistence,
     mongoPersistence,
-    di,
+    di.jvm,
+    di.js,
     coreConnectors,
     circeCodec.jvm,
     circeCodec.js,
@@ -686,8 +734,12 @@ lazy val root = (project in file("."))
     flowNodesStream,
     flowNodesScript,
     flowNodesDb,
+    flowNodesMongoApi,
     flowNodesMongo,
     flowNodesHttp,
+    flowNodesData,
+    flowNodesNotify,
+    flowNodesS3,
     flowNodesAi,
     flowNodesAuth,
     flowPlugins,

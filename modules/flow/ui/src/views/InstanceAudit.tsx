@@ -211,7 +211,7 @@ export function InstanceAudit({ id }: { id: string }) {
       <div className="audit-body">
         <div className="audit-timeline rounded-xl border bg-base-100 p-3 text-base-content">
           <h3>Línea de tiempo</h3>
-          <ol className="timeline">
+          <ol className="audit-tl">
             {entries.map((e, i) => (
               <li
                 key={e.seq}

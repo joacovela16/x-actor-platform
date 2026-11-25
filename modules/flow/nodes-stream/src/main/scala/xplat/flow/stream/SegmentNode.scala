@@ -9,7 +9,8 @@ import fs2.concurrent.SignallingRef
 import io.circe.Json
 import xplat.flow.engine.{SegmentMetrics, Simulator}
 import xplat.flow.model._
-import xplat.flow.nodes.{NodeType, StateStore}
+import xplat.di.Container
+import xplat.flow.nodes.{NodeType, RunScope, ScopedNodeType, StateStore}
 
 import scala.concurrent.duration._
 
@@ -41,26 +42,33 @@ final class SegmentNode[F[_]](
     settings: SegmentNode.Settings = SegmentNode.Settings(),
     state: Option[StateStore[F]] = None
 )(implicit F: Async[F])
-    extends NodeType[F] {
+    extends ScopedNodeType[F] {
 
   val descriptor: NodeDescriptor = StreamSegments.descriptor
 
   override def unbounded: Boolean = true
 
-  def run(input: NodeInput): F[NodeOutput] =
+  def run(input: NodeInput): F[NodeOutput] = runIn(input, None)
+
+  def run(input: NodeInput, scope: Container[F]): F[NodeOutput] = runIn(input, Some(scope))
+
+  private def runIn(input: NodeInput, scope: Option[Container[F]]): F[NodeOutput] =
     SegmentNode.Plan.parse(input.params) match {
       case Left(problem) => F.pure(NodeOutput.failed(s"invalid stream segment: $problem"))
       case Right(plan) =>
         plan.members.find(m => !types.contains(m.kind)) match {
           case Some(m) => F.pure(NodeOutput.failed(s"there is no stream node of kind '${m.kind}'"))
-          case None    => execute(plan, input)
+          case None    => execute(plan, input, scope)
         }
     }
 
-  private def execute(plan: SegmentNode.Plan, input: NodeInput): F[NodeOutput] = {
+  private def execute(plan: SegmentNode.Plan, input: NodeInput, scope: Option[Container[F]]): F[NodeOutput] = {
     val clock: F[Long] = F.realTime.map(_.toMillis)
     val simulated = plan.simulation.isDefined
+    // An ephemeral run lives only while its request is served: nothing of it is kept, nor its checkpoints.
+    val ephemeral = scope.fold(F.pure(false))(c => RunScope.find(c, RunScope.Run).map(_.exists(_.mode == FlowMode.Ephemeral)))
     for {
+      inRequest <- ephemeral
       perNode <- plan.members.traverse(m => NodeMetrics.make[F](settings.sampleSize, sink = types(m.kind).isInstanceOf[StreamSink[F]]).map(m.id -> _))
       mm = perNode.toMap
       dead <- Ref.of[F, Vector[Json]](Vector.empty)
@@ -68,7 +76,7 @@ final class SegmentNode[F[_]](
       links <- plan.edges.traverse(_ => (Queue.bounded[F, Option[Elem[F]]](settings.capacity), SignallingRef.of[F, Boolean](false)).mapN((q, c) => SegmentNode.Link[F](q, c)))
       edgeQueues = plan.edges.zip(links)
       // Checkpoints of the operators with state: given back if the segment runs again (after a restart), saved every so often.
-      store = state.filter(_ => !simulated)
+      store = state.filter(_ => !simulated && !inRequest)
       key = s"segment/${input.instanceId}/${input.nodeId}"
       restored <- store.fold(F.pure(Map.empty[String, Json]))(_.get(key).map(_.flatMap(_.asObject).fold(Map.empty[String, Json])(_.toMap)))
       keepers <- Ref.of[F, Map[String, F[Json]]](Map.empty)
@@ -77,7 +85,7 @@ final class SegmentNode[F[_]](
       }
       nodesJson = perNode.traverse { case (id, m) => m.snapshot.map(id -> _) }.map(Json.fromFields)
       snapshot = (nodesJson, dead.get).mapN((n, d) => Json.obj("nodes" -> n, "deadLetters" -> Json.fromValues(d)))
-      streams = plan.members.map(m => member(plan, input, m, mm(m.id), dead, results, edgeQueues, clock, simulated, restored.get(m.id), keepers))
+      streams = plan.members.map(m => member(plan, input, m, mm(m.id), dead, results, edgeQueues, clock, simulated, restored.get(m.id), keepers, scope))
       saver = if (store.isEmpty) Stream.empty else Stream.fixedDelay[F](settings.checkpointEvery).evalMap(_ => checkpoint)
       reporter =
         if (simulated) Stream.empty
@@ -109,9 +117,10 @@ final class SegmentNode[F[_]](
       clock: F[Long],
       simulated: Boolean,
       restored: Option[Json],
-      keepers: Ref[F, Map[String, F[Json]]]
+      keepers: Ref[F, Map[String, F[Json]]],
+      scope: Option[Container[F]]
   ): Stream[F, Unit] = {
-    val ctx = new StreamContext[F](m, input, simulated, mine, dead, clock, settings.deadLetterLimit, restored, Some(keepers))
+    val ctx = new StreamContext[F](m, input, simulated, mine, dead, clock, settings.deadLetterLimit, restored, Some(keepers), scope)
     val incoming = edgeQueues.filter(_._1.to == m.id)
     val outgoing = edgeQueues.filter(_._1.from == m.id)
 

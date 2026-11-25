@@ -34,24 +34,25 @@ object FlowValidator {
     version ++ duplicates ++ nodes ++ edges ++ streams ++ entities ++ cycle ++ state ++ calls ++ circle ++ mode
   }
 
-  /** That each node can run in the mode of the flow, and that the transient values are well declared. */
+  /** That each node can run in the mode of the flow, that the transient values are well declared, and that what can be read once is read by one node. */
   private def validateMode(flow: FlowDef, catalog: NodeCatalog): List[FlowError] = {
-    val nodes = flow.nodes.flatMap { n =>
-      catalog.get(n.kind).toList.flatMap { d =>
-        (flow.mode, d.durability) match {
-          case (FlowMode.Ephemeral, Durability.Durable)                => List(FlowError.NeedsDurableFlow(n.id, n.kind))
-          case (FlowMode.Ephemeral, _) if d.isStream(n.params)        => List(FlowError.NeedsDurableFlow(n.id, n.kind))
-          case (FlowMode.Durable, Durability.Ephemeral)                => List(FlowError.NeedsEphemeralFlow(n.id, n.kind))
-          case _                                                       => Nil
-        }
-      }
-    }
+    val ephemeral = FlowMode.isEphemeral(flow, catalog)
+    // An ephemeral flow lives while its request is served: what waits, or does not end, cannot be in it.
+    val nodes =
+      if (!ephemeral) Nil
+      else flow.nodes.flatMap(n => catalog.get(n.kind).filter(_.durability == Durability.Durable).map(_ => FlowError.NeedsDurableFlow(n.id, n.kind)))
     val transient = flow.transient.flatMap { t =>
-      if (flow.ephemeral) List(FlowError.InvalidTransient(t.name, "is declared in an ephemeral flow, where nothing is kept anyway"))
+      if (ephemeral) List(FlowError.InvalidTransient(t.name, "is declared in an ephemeral flow, where nothing is kept anyway"))
       else if (t.target.segments.headOption.contains(FlowDef.TransientRoot) && t.target.segments.length > 1) Nil
       else List(FlowError.InvalidTransient(t.name, s"must be under '${FlowDef.TransientRoot}.', not at '${t.target.render}'"))
     }
-    nodes ++ transient
+    val consumed = flow.nodes
+      .flatMap(n => catalog.get(n.kind).toList.flatMap(_.consumes(n.params)).map(_.render -> n.id))
+      .groupBy(_._1)
+      .toList
+      .sortBy(_._1)
+      .collect { case (path, readers) if readers.map(_._2).distinct.size > 1 => FlowError.ConsumedTwice(path, readers.map(_._2).distinct.sorted) }
+    nodes ++ transient ++ consumed
   }
 
   private def validateNode(node: NodeDef, catalog: NodeCatalog, types: Types): List[FlowError] = {
@@ -193,7 +194,7 @@ object FlowValidator {
         d.calls(node.params).toList.flatMap { call =>
           flows.find(call.flowId, call.revision) match {
             case None => List(FlowError.UnknownFlow(node.id, call.flowId, call.revision))
-            case Some(callee) if callee.ephemeral => List(FlowError.CallsEphemeralFlow(node.id, call.flowId))
+            case Some(callee) if FlowMode.isEphemeral(callee, catalog) => List(FlowError.CallsEphemeralFlow(node.id, call.flowId))
             case Some(callee) =>
               val transientNames = callee.transient.map(_.name)
               val unknownTransient = call.transient.keys.toList.sorted.filterNot(transientNames.contains).map(FlowError.UnknownFlowTransient(node.id, _))

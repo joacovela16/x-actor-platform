@@ -19,30 +19,31 @@ class FlowModeTest extends AnyFreeSpec with Matchers {
 
   private def codes(flow: FlowDef, flows: FlowResolver = FlowResolver.empty): List[String] = FlowValidator.validate(flow, catalog, flows).map(_.code)
 
-  "a node that waits cannot be in an ephemeral flow, nor a way in of a request in a durable one" in {
-    codes(FlowDef("e", "E", List(NodeDef("w", "t.waits")), mode = FlowMode.Ephemeral)) shouldBe List("needs-durable-flow")
-    codes(FlowDef("d", "D", List(NodeDef("i", "t.entry")))) shouldBe List("needs-ephemeral-flow")
-    codes(FlowDef("e", "E", List(NodeDef("i", "t.entry"), NodeDef("a", "t.any")), List(Edge("i", "a")), mode = FlowMode.Ephemeral)) shouldBe Nil
+  "a flow with a way in of a request is ephemeral, and then nothing in it can wait" in {
+    FlowMode.of(FlowDef("d", "D", List(NodeDef("w", "t.waits"))), catalog) shouldBe FlowMode.Durable
+    FlowMode.of(FlowDef("e", "E", List(NodeDef("i", "t.entry"))), catalog) shouldBe FlowMode.Ephemeral
+    codes(FlowDef("d", "D", List(NodeDef("w", "t.waits")))) shouldBe Nil
+    codes(FlowDef("e", "E", List(NodeDef("i", "t.entry"), NodeDef("w", "t.waits")), List(Edge("i", "w")))) shouldBe List("needs-durable-flow")
+    codes(FlowDef("e", "E", List(NodeDef("i", "t.entry"), NodeDef("a", "t.any")), List(Edge("i", "a")))) shouldBe Nil
   }
 
   "the transient values are under transient., only in durable flows, and the nodes can read them" in {
     val ok = FlowDef("d", "D", List(NodeDef("a", "t.any", Json.obj("read" -> "transient.token".asJson))), transient = List(OutputDecl("token", path("transient.token"), DataType.Str)))
     codes(ok) shouldBe Nil
     codes(ok.copy(transient = List(OutputDecl("token", path("token"), DataType.Str)))) should contain("invalid-transient")
-    codes(ok.copy(mode = FlowMode.Ephemeral)) should contain("invalid-transient")
+    codes(ok.copy(nodes = NodeDef("i", "t.entry") :: ok.nodes)) should contain("invalid-transient")
   }
 
   "a flow cannot call an ephemeral one, and gives only the transient values that the callee declares" in {
     val callee = FlowDef("callee", "C", Nil, transient = List(OutputDecl("token", path("transient.token"), DataType.Str)))
     val caller = FlowDef("caller", "C", List(NodeDef("c", "t.call", Json.obj("flowId" -> "callee".asJson))), inputs = List(OutputDecl("req", path("req"), DataType.Obj(Map("token" -> DataType.Str)))))
     codes(caller, FlowResolver.of(List(callee))) shouldBe List("unknown-flow-transient")
-    codes(caller, FlowResolver.of(List(callee.copy(transient = Nil, mode = FlowMode.Ephemeral)))) shouldBe List("calls-ephemeral-flow")
+    codes(caller, FlowResolver.of(List(callee.copy(transient = Nil, nodes = List(NodeDef("i", "t.entry")))))) shouldBe List("calls-ephemeral-flow")
   }
 
-  "the mode and the transient values are written only when they are not the default" in {
-    val plain = FlowDef("d", "D", Nil)
-    plain.asJson.hcursor.downField("mode").succeeded shouldBe false
-    val eph = plain.copy(mode = FlowMode.Ephemeral)
-    eph.asJson.as[FlowDef] shouldBe Right(eph)
+  "the mode is not written, and one written by an older version is ignored" in {
+    val eph = FlowDef("e", "E", List(NodeDef("i", "t.entry")))
+    eph.asJson.hcursor.downField("mode").succeeded shouldBe false
+    eph.asJson.mapObject(_.add("mode", "durable".asJson)).as[FlowDef] shouldBe Right(eph)
   }
 }

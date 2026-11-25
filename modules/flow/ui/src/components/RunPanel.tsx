@@ -79,7 +79,7 @@ export function RunPanel({ flow, dirty, onNodeStatus }: Props) {
           const fires: Record<string, number> = {};
           const live: Record<string, LiveCounters> = {};
           for (const [k, v] of Object.entries(i.nodes)) {
-            statuses[k] = v.fireAt != null ? 'waiting' : v.status;
+            statuses[k] = v.fireAt != null || v.signal ? 'waiting' : v.status;
             if (v.fireAt != null) fires[k] = v.fireAt;
             if (v.metrics) {
               live[k] = liveOf(v.metrics, prevCounts.current.get(k));
@@ -228,7 +228,12 @@ export function RunPanel({ flow, dirty, onNodeStatus }: Props) {
                       {st.metrics && <> <ToneBadge tone="info">stream</ToneBadge></>}
                     </TableCell>
                     <TableCell>
-                      {st.fireAt != null ? (
+                      {st.signal ? (
+                        <ToneBadge tone="warning">
+                          esperando la señal <span className="font-mono">{st.signal}</span>
+                          {st.fireAt != null && <> · vence {fmtCountdown(st.fireAt, now)}</>}
+                        </ToneBadge>
+                      ) : st.fireAt != null ? (
                         <ToneBadge tone="warning">esperando hasta {fmtClock(st.fireAt)} · {fmtCountdown(st.fireAt, now)}</ToneBadge>
                       ) : (
                         <StatusBadge status={st.status} />

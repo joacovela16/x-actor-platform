@@ -49,7 +49,7 @@ object ExecuteNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/SQL",
     label = "Execute",
     description = "Runs an SQL statement that writes (INSERT, UPDATE, DELETE, DDL...) and answers how many rows it changed.",
     config = ConfigSchema(

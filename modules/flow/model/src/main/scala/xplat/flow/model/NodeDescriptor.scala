@@ -29,6 +29,9 @@ import io.circe.Json
   *   what the node does, in a sentence or two, for the editor to show.
   * @param durability
   *   in which modes of flow it can run (see [[FlowMode]]); in both unless it says otherwise.
+  * @param consumes
+  *   what of the state the node uses up as it reads it: the body of a request, which is a stream that can be read once. The
+  *   validator lets only one node of the flow consume each of these.
   */
 final case class NodeDescriptor(
     kind: String,
@@ -43,7 +46,8 @@ final case class NodeDescriptor(
     calls: Json => Option[FlowCall] = _ => None,
     inputs: Json => List[Port] = _ => List(Port(Port.In)),
     description: String = "",
-    durability: Durability = Durability.Any
+    durability: Durability = Durability.Any,
+    consumes: Json => List[StatePath] = _ => Nil
 ) {
 
   /** The names of every port that an edge can leave from. */

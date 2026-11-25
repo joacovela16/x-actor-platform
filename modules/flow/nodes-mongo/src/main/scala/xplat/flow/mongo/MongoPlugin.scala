@@ -1,5 +1,7 @@
 package xplat.flow.mongo
 
+import xplat.di.Key
+import xplat.flow.mongo.api.{MongoKeys, MongoPool}
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import io.circe.Json
@@ -9,12 +11,23 @@ import xplat.flow.nodes.{ConnectionKind, Connections, TriggerSource}
 import xplat.flow.plugin.FlowPlugin
 
 /** The built-in plugin `mongo`: the nodes of MongoDB, its kind of connection and the source of the `queue` triggers on a `mongodb`
-  * connection, whose queue is a collection and whose messages are its changes ([[ChangeStreams]]). Its pool of clients is a service
-  * of its own, on the clients of the server.
+  * connection, whose queue is a collection and whose messages are its changes ([[ChangeStreams]]). It owns its pool of clients
+  * (closed with the plugin), published in the global container under [[MongoKeys.Pool]] (module `flow-nodes-mongo-api`).
   */
 final class MongoPlugin extends FlowPlugin {
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
-    Resource.pure(FlowPlugin.Installed(MongoNodes.nodes[F](context.connections, MongoPool.on[F](context.clients)), triggers = List(MongoPlugin.changes[F])))
+  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] = {
+    // The plugin owns its pool: its clients are opened on use and closed when the plugin is released. It is published for the
+    // plugins that require `mongo` (see MongoKeys); its nodes and the stream source use the same one.
+    MongoPools.make[F].map { pool =>
+      FlowPlugin.Installed(
+        MongoNodes.nodes[F](context.connections, pool),
+        triggers = List(MongoPlugin.changes[F]),
+        services = List(Key.declare(MongoKeys.Pool[F]).pure[F](pool))
+      )
+    }
+  }
+
+  override def exports: List[String] = List(MongoKeys.Package)
 
   override def connectionKinds: List[ConnectionKind] = MongoNodes.connectionKinds
 }

@@ -1,0 +1,40 @@
+# The flow server on the Raspberry Pi, published at https://flow.xbuilderlab.com by a tunnel of its own (`flow`). Nothing is
+# published on a port of the Pi: cloudflared reaches the server on the network of this project.
+#
+# Next to this file on the Pi:
+#   .env                     FLOW_USERS and FLOW_SESSION_SECRET (made by deploy.sh; never in git)
+#   cloudflared/config.yml   the ingress of the tunnel
+#   cloudflared/<id>.json    the credentials of the tunnel (from `cloudflared tunnel create flow`)
+name: flow
+
+services:
+  flow:
+    image: x-flow/server:${FLOW_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      FLOW_SECURE_COOKIE: "true"
+      FLOW_EXAMPLES: "false"
+    volumes:
+      - flow-data:/data
+    mem_limit: 1200m
+    healthcheck:
+      # The image has no curl: bash's /dev/tcp asks for the login state, which answers 200 or 401 once the server is up.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/auth/me HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -qE 'HTTP/1.[01] (200|401)'"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.4
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
+    depends_on:
+      flow:
+        condition: service_healthy
+
+volumes:
+  flow-data:

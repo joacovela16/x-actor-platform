@@ -48,7 +48,7 @@ object InsertNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/SQL",
     label = "Insert",
     description = "Inserts one row into a table, with values taken from the state or fixed.",
     config = ConfigSchema(

@@ -37,8 +37,7 @@ class EphemeralTest extends EngineSpec {
       NodeDef("other", HttpInNode.Kind, Json.obj("method" -> "POST".asJson, "path" -> "x".asJson), List(OutputDecl("request", path("request"), HttpInNode.RequestType))),
       step("b")
     ),
-    List(edge("in", "a"), edge("a", "ok"), edge("other", "b")),
-    mode = FlowMode.Ephemeral
+    List(edge("in", "a"), edge("a", "ok"), edge("other", "b"))
   )
 
   "an ephemeral flow runs in memory from its way in, and leaves no instance" in withEngine { (engine, probe) =>

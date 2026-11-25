@@ -1,7 +1,7 @@
 [
  {
   "kind": "stream.aggregate",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Aggregate",
   "config": {
    "fields": [
@@ -89,7 +89,7 @@
  },
  {
   "kind": "stream.dedupe",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Deduplicate",
   "config": {
    "fields": [
@@ -141,7 +141,7 @@
  },
  {
   "kind": "stream.filter",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Filter",
   "config": {
    "fields": [
@@ -182,7 +182,7 @@
  },
  {
   "kind": "stream.flatMap",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Flat map",
   "config": {
    "fields": [
@@ -234,7 +234,7 @@
  },
  {
   "kind": "stream.join",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Join by key",
   "config": {
    "fields": [
@@ -302,7 +302,7 @@
  },
  {
   "kind": "stream.map",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Map",
   "config": {
    "fields": [
@@ -367,7 +367,7 @@
  },
  {
   "kind": "stream.merge",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Merge",
   "config": {
    "fields": []
@@ -397,7 +397,7 @@
  },
  {
   "kind": "stream.sink.collect",
-  "category": "Stream sinks",
+  "category": "Stream/Sinks",
   "label": "Collect",
   "config": {
    "fields": [
@@ -457,7 +457,7 @@
  },
  {
   "kind": "stream.sink.flow",
-  "category": "Stream sinks",
+  "category": "Stream/Sinks",
   "label": "Run flow for each",
   "config": {
    "fields": [
@@ -546,7 +546,7 @@
  },
  {
   "kind": "stream.sink.http",
-  "category": "Stream sinks",
+  "category": "Stream/Sinks",
   "label": "HTTP",
   "config": {
    "fields": [
@@ -626,7 +626,7 @@
  },
  {
   "kind": "stream.sink.publish",
-  "category": "Stream sinks",
+  "category": "Stream/Sinks",
   "label": "Publish each",
   "config": {
    "fields": [
@@ -730,7 +730,7 @@
  },
  {
   "kind": "stream.sink.reduce",
-  "category": "Stream sinks",
+  "category": "Stream/Sinks",
   "label": "Reduce",
   "config": {
    "fields": [
@@ -794,7 +794,7 @@
  },
  {
   "kind": "stream.source.cron",
-  "category": "Stream sources",
+  "category": "Stream/Sources",
   "label": "Cron ticks",
   "config": {
    "fields": [
@@ -857,7 +857,7 @@
  },
  {
   "kind": "stream.source.list",
-  "category": "Stream sources",
+  "category": "Stream/Sources",
   "label": "List",
   "config": {
    "fields": [
@@ -895,7 +895,7 @@
  },
  {
   "kind": "stream.source.queue",
-  "category": "Stream sources",
+  "category": "Stream/Sources",
   "label": "Queue",
   "config": {
    "fields": [
@@ -991,7 +991,7 @@
  },
  {
   "kind": "stream.source.range",
-  "category": "Stream sources",
+  "category": "Stream/Sources",
   "label": "Range",
   "config": {
    "fields": [
@@ -1049,7 +1049,7 @@
  },
  {
   "kind": "stream.throttle",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Throttle",
   "config": {
    "fields": [
@@ -1101,7 +1101,7 @@
  },
  {
   "kind": "stream.window",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Window",
   "config": {
    "fields": [
@@ -1199,7 +1199,7 @@
  },
  {
   "kind": "stream.zip",
-  "category": "Stream operators",
+  "category": "Stream/Operators",
   "label": "Zip",
   "config": {
    "fields": []

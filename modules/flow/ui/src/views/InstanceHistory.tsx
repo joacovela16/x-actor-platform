@@ -83,13 +83,22 @@ export function InstanceHistory() {
     value: draft[k],
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, [k]: e.target.value }),
   });
+  const [showFilters, setShowFilters] = useState(false);
   const choice = (k: keyof Filters) => ({ value: draft[k], onChange: (v: string) => setDraft({ ...draft, [k]: v }) });
+
+  const activeFilters = Object.values(draft).filter((v) => v !== '' && v != null).length;
 
   return (
     <section className="mx-auto w-full max-w-6xl space-y-3 p-4">
-      <h1 className="text-xl font-semibold">Ejecuciones</h1>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">Ejecuciones</h1>
+        {/* En el teléfono los filtros se pliegan: ocupan la pantalla entera. */}
+        <button type="button" className="btn btn-sm btn-ghost sm:hidden" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters}>
+          Filtros{activeFilters > 0 ? ` (${activeFilters})` : ''} {showFilters ? '▴' : '▾'}
+        </button>
+      </div>
 
-      <Card>
+      <Card className={showFilters ? '' : 'max-sm:hidden'}>
         <CardBody>
           <form className="flex flex-col gap-3" onSubmit={apply}>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">

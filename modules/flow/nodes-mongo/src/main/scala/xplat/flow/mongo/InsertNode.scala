@@ -1,5 +1,6 @@
 package xplat.flow.mongo
 
+import xplat.flow.mongo.api.MongoPool
 import cats.effect.Async
 import cats.syntax.all._
 import io.circe.Json
@@ -51,7 +52,7 @@ object InsertNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/MongoDB",
     label = "Insert (MongoDB)",
     description = "Inserts one document, or each document of a list, into a collection.",
     config = ConfigSchema(

@@ -2,6 +2,7 @@ package xplat.flow.server
 
 import java.nio.file.{Path, Paths}
 import scala.concurrent.duration._
+import cats.syntax.traverse._
 
 /** How the standalone server runs. Each setting comes from an environment variable or an argument, and the argument wins.
   *
@@ -43,7 +44,10 @@ final case class ServerConfig(
     pluginsStrict: Boolean = false,
     scalaNodes: Boolean = true,
     otel: Option[ServerConfig.Otel] = None,
-    hooksPrefix: String = xplat.flow.http.HookRoutes.DefaultPrefix
+    hooksPrefix: String = xplat.flow.http.HookRoutes.DefaultPrefix,
+    users: Map[String, String] = Map.empty,
+    sessionSecret: Option[String] = None,
+    secureCookie: Boolean = false
 ) {
   def pluginsDirectory: Path = pluginsDir.getOrElse(dataDir.resolve("plugins"))
 }
@@ -103,6 +107,9 @@ object ServerConfig {
       |  --plugins-dir <dir>             where the plugins are, one per directory  (FLOW_PLUGINS_DIR, default <data-dir>/plugins)
       |  --plugins-strict <true|false>  a plugin that cannot be loaded stops the start  (FLOW_PLUGINS_STRICT, default false)
       |  --scala-nodes <true|false>     offer script.scala: Scala code that runs in the server, NOT sandboxed  (FLOW_SCALA_NODES, default true)
+      |  --users <user:hash,...>        who can log in to the UI and the API; nobody needs to without it  (FLOW_USERS; hashes from `hash-password`)
+      |  --session-secret <text>        signs the sessions, 32+ characters; random at each start if not set  (FLOW_SESSION_SECRET)
+      |  --secure-cookie <true|false>   send the session only over HTTPS  (FLOW_SECURE_COOKIE, default false)
       |  --hooks-prefix <path>          where the HTTP triggers are served, e.g. rest or rest/v1  (FLOW_HOOKS_PREFIX, default hooks)
       |  --otel-endpoint <url>          send traces by OTLP/HTTP to this collector, e.g. http://localhost:4318  (OTEL_EXPORTER_OTLP_ENDPOINT; none: no traces)
       |  --otel-service <name>          the service name of the traces  (OTEL_SERVICE_NAME, default x-flow)
@@ -111,7 +118,7 @@ object ServerConfig {
 
   /** Reads the configuration from the environment and then the arguments (`--name value`). */
   def parse(args: List[String], env: Map[String, String]): Either[String, ServerConfig] = {
-    val fromEnv = List("host" -> "FLOW_HOST", "port" -> "FLOW_PORT", "data-dir" -> "FLOW_DATA_DIR", "db" -> "FLOW_DB", "node-timeout-seconds" -> "FLOW_NODE_TIMEOUT_SECONDS", "ai-record" -> "FLOW_AI_RECORD", "ai-replay" -> "FLOW_AI_REPLAY", "mongo-uri" -> "FLOW_MONGO_URI", "mongo-database" -> "FLOW_MONGO_DATABASE", "examples" -> "FLOW_EXAMPLES", "pool-idle-seconds" -> "FLOW_POOL_IDLE_SECONDS", "pool-max" -> "FLOW_POOL_MAX", "pool-acquire-seconds" -> "FLOW_POOL_ACQUIRE_SECONDS", "pool-shutdown-seconds" -> "FLOW_POOL_SHUTDOWN_SECONDS", "plugins-dir" -> "FLOW_PLUGINS_DIR", "plugins-strict" -> "FLOW_PLUGINS_STRICT", "scala-nodes" -> "FLOW_SCALA_NODES", "otel-endpoint" -> "OTEL_EXPORTER_OTLP_ENDPOINT", "otel-service" -> "OTEL_SERVICE_NAME", "hooks-prefix" -> "FLOW_HOOKS_PREFIX")
+    val fromEnv = List("host" -> "FLOW_HOST", "port" -> "FLOW_PORT", "data-dir" -> "FLOW_DATA_DIR", "db" -> "FLOW_DB", "node-timeout-seconds" -> "FLOW_NODE_TIMEOUT_SECONDS", "ai-record" -> "FLOW_AI_RECORD", "ai-replay" -> "FLOW_AI_REPLAY", "mongo-uri" -> "FLOW_MONGO_URI", "mongo-database" -> "FLOW_MONGO_DATABASE", "examples" -> "FLOW_EXAMPLES", "pool-idle-seconds" -> "FLOW_POOL_IDLE_SECONDS", "pool-max" -> "FLOW_POOL_MAX", "pool-acquire-seconds" -> "FLOW_POOL_ACQUIRE_SECONDS", "pool-shutdown-seconds" -> "FLOW_POOL_SHUTDOWN_SECONDS", "plugins-dir" -> "FLOW_PLUGINS_DIR", "plugins-strict" -> "FLOW_PLUGINS_STRICT", "scala-nodes" -> "FLOW_SCALA_NODES", "otel-endpoint" -> "OTEL_EXPORTER_OTLP_ENDPOINT", "otel-service" -> "OTEL_SERVICE_NAME", "hooks-prefix" -> "FLOW_HOOKS_PREFIX", "users" -> "FLOW_USERS", "session-secret" -> "FLOW_SESSION_SECRET", "secure-cookie" -> "FLOW_SECURE_COOKIE")
       .flatMap { case (name, variable) => env.get(variable).filter(_.nonEmpty).map(name -> _) }
 
     def seconds(value: String): Either[String, FiniteDuration] = value.toLongOption.filter(_ > 0).map(_.seconds).toRight(s"not a number of seconds: '$value'")
@@ -158,6 +165,15 @@ object ServerConfig {
                 case Nil      => Right(c.copy(hooksPrefix = xplat.flow.model.HookPath.split(value).mkString("/")))
                 case problems => Left(s"--hooks-prefix: ${problems.mkString("; ")}")
               }
+            case "users" =>
+              value.split(',').toList.map(_.trim).filter(_.nonEmpty).traverse { entry =>
+                entry.split(":", 2) match {
+                  case Array(u, h) if u.nonEmpty && xplat.flow.http.Passwords.valid(h) => Right(u -> h)
+                  case _ => Left(s"--users: '${entry.takeWhile(_ != ':')}' must be user:<hash>, with a hash from `hash-password`")
+                }
+              }.map(us => c.copy(users = us.toMap))
+            case "session-secret" => Either.cond(value.length >= 32, c.copy(sessionSecret = Some(value)), "--session-secret must have at least 32 characters")
+            case "secure-cookie"  => value.toLowerCase.toBooleanOption.map(b => c.copy(secureCookie = b)).toRight(s"--secure-cookie must be true or false, not '$value'")
             case "ai-record"            => Right(c.copy(aiCassettes = AiCassettes.Record(Paths.get(value))))
             case "ai-replay"            => Right(c.copy(aiCassettes = AiCassettes.Replay(Paths.get(value))))
             case other                  => Left(s"unknown option --$other")

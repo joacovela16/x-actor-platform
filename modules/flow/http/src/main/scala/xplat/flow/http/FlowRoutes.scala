@@ -268,6 +268,21 @@ object FlowRoutes {
       case POST -> Root / "api" / "instances" / id / "cancel" =>
         engine.cancel(id) >> Accepted(Json.obj("instanceId" -> id.asJson))
 
+      // A signal for the nodes of the instance that wait for it (core.await-event): the body is its payload (any JSON, empty is {}),
+      // and `?node=` sends it to one node only. 404 if no node was waiting for it.
+      case req @ POST -> Root / "api" / "instances" / id / "signals" / name =>
+        req.as[String].flatMap { text =>
+          val payload = if (text.trim.isEmpty) Right(Json.obj()) else io.circe.parser.parse(text)
+          payload match {
+            case Left(e) => BadRequest(Json.obj("error" -> s"the body is not JSON: ${e.message}".asJson))
+            case Right(p) =>
+              engine.signal(id, name, p, req.params.get("node")).flatMap {
+                case 0 => notFound(s"no node of instance '$id' waits for the signal '$name'")
+                case n => Accepted(Json.obj("instanceId" -> id.asJson, "signal" -> name.asJson, "received" -> n.asJson))
+              }
+          }
+        }
+
       case GET -> Root / "api" / "instances" / id / "audit" =>
         engine.audit(id).flatMap {
           case None    => notFound(s"instance '$id' does not exist")

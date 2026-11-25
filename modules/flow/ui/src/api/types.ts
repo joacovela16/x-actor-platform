@@ -84,13 +84,18 @@ export interface FlowDef {
   layout?: Record<string, NodePosition>;
   /** Casos de prueba que el flujo guarda consigo (`FlowTest`). */
   tests?: FlowTest[];
-  /** `durable` (por defecto): una instancia en el journal. `ephemeral`: corre en memoria mientras se atiende una petición. */
-  mode?: FlowMode;
   /** Valores que un flujo durable recibe solo en memoria (bajo `transient.`), nunca en el journal ni en la auditoría. */
   transient?: OutputDecl[];
 }
 
+/** No se elige: un flujo con un nodo `ephemeral` (un «HTTP in») es efímero; cualquier otro, durable. Ver `flowMode`. */
 export type FlowMode = 'durable' | 'ephemeral';
+
+/** El modo de un flujo, por sus nodos (como `FlowMode.of` del servidor). */
+export function flowMode(flow: Pick<FlowDef, 'nodes'>, catalog: Pick<CatalogEntry, 'kind' | 'durability'>[]): FlowMode {
+  const kinds = new Set(catalog.filter((c) => c.durability === 'ephemeral').map((c) => c.kind));
+  return flow.nodes.some((n) => kinds.has(n.kind)) ? 'ephemeral' : 'durable';
+}
 
 /** En qué modo de flujo puede ir un tipo de nodo. */
 export type Durability = 'any' | 'durable' | 'ephemeral';
@@ -256,6 +261,8 @@ export interface InstanceNodeState {
   error?: string | null;
   /** Solo un temporizador (cron) que espera: epoch ms en que sigue. */
   fireAt?: number | null;
+  /** Un `core.await-event` que espera: el nombre de la señal (POST /api/instances/<id>/signals/<nombre>). */
+  signal?: string | null;
   /** Solo los nodos de un segmento de stream: métricas del nodo (en vivo mientras corre, finales al terminar). */
   metrics?: NodeMetrics;
 }

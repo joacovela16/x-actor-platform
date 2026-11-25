@@ -1,5 +1,6 @@
 package xplat.flow.mongo
 
+import xplat.flow.mongo.api.MongoPool
 import cats.effect.Async
 import cats.syntax.all._
 import io.circe.Json
@@ -49,7 +50,7 @@ object FindNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/MongoDB",
     label = "Find (MongoDB)",
     description = "Reads the documents of a collection that match a filter and writes them in the state as a list (documents, count, first). To stream them, follow it with a List source.",
     config = ConfigSchema(

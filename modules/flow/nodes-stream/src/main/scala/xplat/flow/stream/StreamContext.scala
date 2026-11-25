@@ -1,5 +1,6 @@
 package xplat.flow.stream
 
+import xplat.di.Container
 import cats.effect.{Ref, Temporal}
 import cats.syntax.all._
 import io.circe.Json
@@ -18,6 +19,8 @@ import scala.concurrent.duration.FiniteDuration
   *   the segment is part of a simulation: nothing waits for real time, and what has effects outside is not done.
   * @param restored
   *   what the node kept in the last checkpoint of this segment, if it is being run again after a restart (see [[keep]]).
+  * @param scope
+  *   the container of the run (see [[xplat.flow.nodes.RunScope]]), when the segment runs in one.
   */
 final class StreamContext[F[_]](
     val node: NodeDef,
@@ -28,7 +31,8 @@ final class StreamContext[F[_]](
     val now: F[Long],
     deadLetterLimit: Int,
     val restored: Option[Json] = None,
-    keepers: Option[Ref[F, Map[String, F[Json]]]] = None
+    keepers: Option[Ref[F, Map[String, F[Json]]]] = None,
+    val scope: Option[Container[F]] = None
 )(implicit val F: Temporal[F]) {
 
   /** For a node with state (a `scan`, a `dedupe`): how to read it, so that the segment can save it every so often and give it back

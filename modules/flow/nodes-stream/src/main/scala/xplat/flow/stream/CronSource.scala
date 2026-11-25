@@ -61,6 +61,8 @@ object CronSource {
       )
     ),
     ports = _ => StreamPorts.output(DataType.Obj(Map("at" -> DataType.Num))),
+    // It waits for the clock: it needs a flow that outlives a request.
+    durability = Durability.Durable,
     checkParams = p => params(p).left.toOption.toList
   )
 }

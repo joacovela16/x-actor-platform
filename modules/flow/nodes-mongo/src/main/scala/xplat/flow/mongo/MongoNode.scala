@@ -1,5 +1,6 @@
 package xplat.flow.mongo
 
+import xplat.flow.mongo.api.MongoPool
 import cats.effect.Async
 import cats.syntax.all._
 import com.mongodb.client.MongoDatabase

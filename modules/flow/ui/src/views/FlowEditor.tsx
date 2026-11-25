@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, errorMessage } from '../api/client';
 import type { Edge, FlowDef, FlowError, NodeDef, ScheduleView, TraceStep } from '../api/types';
+import { flowMode } from '../api/types';
 import { Canvas, type LiveCounters, type Trace } from '../components/Canvas';
 import { ErrorsPanel } from '../components/ErrorsPanel';
 import { FlowSettings } from '../components/FlowSettings';
@@ -143,6 +144,7 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
   }, [docJson, readOnly]);
 
   const shapes = usePorts(doc?.nodes ?? [], catalog);
+  const mode = useMemo(() => flowMode({ nodes: doc?.nodes ?? [] }, catalog), [doc?.nodes, catalog]);
 
   // Aristas que el cliente ve mal (token/stream, tipo, entrada que no existe). Se calcula con las formas de los nodos.
   const edgeProblems = useMemo(() => {
@@ -448,7 +450,7 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
     try {
       const next = schedule.enabled ? await api.disableFlow(flowId) : await api.enableFlow(flowId);
       setSchedule(next);
-      toast(next.enabled ? (doc?.mode === 'ephemeral' ? 'Flujo habilitado: sus rutas HTTP responden' : 'Flujo habilitado: sus lanzadores cron se disparan') : 'Flujo deshabilitado', 'ok');
+      toast(next.enabled ? (mode === 'ephemeral' ? 'Flujo habilitado: sus rutas HTTP responden' : 'Flujo habilitado: sus lanzadores cron se disparan') : 'Flujo deshabilitado', 'ok');
     } catch (e) {
       toast(`No se pudo cambiar: ${errorMessage(e)}`, 'error');
     } finally {
@@ -522,7 +524,7 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
             </Badge>
           )}
           {dirty && <Badge variant="warning">sin guardar</Badge>}
-          {doc.mode === 'ephemeral' ? (
+          {mode === 'ephemeral' ? (
             <Badge variant="secondary" title="Corre en memoria mientras se atiende una petición: sin instancia, sin journal, sin auditoría">efímero</Badge>
           ) : (
             <Badge variant="outline" title="Cada ejecución es una instancia en el journal, auditada">durable</Badge>
@@ -570,8 +572,8 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
                 variant="outline"
                 type="button"
                 onClick={() => showBottom('run')}
-                disabled={doc.mode === 'ephemeral'}
-                title={doc.mode === 'ephemeral' ? 'Un flujo efímero corre con las peticiones a sus nodos «HTTP in»; pruébalo con Test' : undefined}
+                disabled={mode === 'ephemeral'}
+                title={mode === 'ephemeral' ? 'Un flujo efímero corre con las peticiones a sus nodos «HTTP in»; pruébalo con Test' : undefined}
               >
                 Ejecutar
               </Button>
@@ -591,7 +593,7 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
       <aside className="editor-palette">
         <details open={window.matchMedia('(min-width: 900px)').matches}>
           <summary className="cursor-pointer py-1 font-semibold">Nodos</summary>
-          <Palette catalog={catalog} onAdd={(kind) => addNode(kind)} mode={doc.mode ?? 'durable'} />
+          <Palette catalog={catalog} onAdd={(kind) => addNode(kind)} mode={mode} />
         </details>
       </aside>
 
@@ -662,7 +664,7 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
         {rightTab === 'node' && !selectedNode && <p className="text-xs text-base-content/60">Selecciona un nodo en el lienzo para editar sus propiedades.</p>}
         {rightTab === 'flow' && (
           <fieldset className="readonly-set" disabled={readOnly}>
-            <FlowSettings flow={doc} paths={paths} onChange={(patch) => update((d) => ({ ...d, ...patch }))} />
+            <FlowSettings flow={doc} mode={mode} paths={paths} onChange={(patch) => update((d) => ({ ...d, ...patch }))} />
           </fieldset>
         )}
         {rightTab === 'schedule' && (

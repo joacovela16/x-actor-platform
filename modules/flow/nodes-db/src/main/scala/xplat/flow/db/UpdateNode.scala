@@ -48,7 +48,7 @@ object UpdateNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/SQL",
     label = "Update",
     description = "Updates the rows of a table where the columns of 'where' have the given values.",
     config = ConfigSchema(

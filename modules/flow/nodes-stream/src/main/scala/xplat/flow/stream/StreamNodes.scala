@@ -27,6 +27,7 @@ object StreamNodes {
       RangeSource.descriptor,
       CronSource.descriptor,
       QueueSource.descriptor,
+      BodySource.descriptor,
       MapOp.descriptor,
       FilterOp.descriptor,
       BranchOp.descriptor,
@@ -55,6 +56,9 @@ object StreamNodes {
       FlowSink.descriptor,
       PublishSink.descriptor,
       HttpSink.descriptor,
+      FileSink.descriptor,
+      FileSource.descriptor,
+      HttpSource.descriptor,
       StreamSegments.descriptor
     )
   )
@@ -66,13 +70,15 @@ object StreamNodes {
       pool: PublisherPool[F],
       runner: FlowRunner[F],
       extra: List[StreamNodeType[F]] = Nil,
-      traces: Option[Traces[F]] = None
+      traces: Option[Traces[F]] = None,
+      files: Option[java.nio.file.Path] = None
   )(implicit F: Async[F]): List[StreamNodeType[F]] =
     extra ++ List[StreamNodeType[F]](
       new ListSource[F],
       new RangeSource[F],
       new CronSource[F],
       new QueueSource[F](connections, consumers),
+      new BodySource[F],
       new MapOp[F],
       new FilterOp[F],
       new BranchOp[F],
@@ -100,7 +106,10 @@ object StreamNodes {
       new ReduceSink[F],
       new FlowSink[F](runner),
       new PublishSink[F](connections, pool, traces),
-      new HttpSink[F](traces)
+      new HttpSink[F](traces),
+      new FileSink[F](files),
+      new FileSource[F](files),
+      new HttpSource[F]
     )
 
   /** The nodes for the engine: the one that runs a segment, and the description of each node that can be in one. */
@@ -113,9 +122,10 @@ object StreamNodes {
       settings: SegmentNode.Settings = SegmentNode.Settings(),
       extra: List[StreamNodeType[F]] = Nil,
       traces: Option[Traces[F]] = None,
-      state: Option[StateStore[F]] = None
+      state: Option[StateStore[F]] = None,
+      files: Option[java.nio.file.Path] = None
   )(implicit F: Async[F]): List[NodeType[F]] = {
-    val all = types[F](connections, consumers, pool, runner, extra, traces)
+    val all = types[F](connections, consumers, pool, runner, extra, traces, files)
     new SegmentNode[F](all.map(t => t.descriptor.kind -> t).toMap, metrics, settings, state) :: all.map(new StreamMember[F](_))
   }
 

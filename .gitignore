@@ -9,3 +9,4 @@ project/project
 project/target
 accounts.db*
 flow-data/
+modules/flow/server/deploy/context/flow-server.jar

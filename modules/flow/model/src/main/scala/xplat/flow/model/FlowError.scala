@@ -162,18 +162,20 @@ object FlowError {
     def message = s"$place uses the entity '$entity', which does not exist"
   }
 
-  /** A node that waits or keeps a stream in an ephemeral flow, which lives in memory only. */
+  /** A node that waits, or reads a source that never ends, in an ephemeral flow, which lives only while a request is served. */
   final case class NeedsDurableFlow(id: String, kind: String) extends FlowError {
     val code = "needs-durable-flow"
     val node: Option[String] = Some(id)
-    def message = s"node '$id' ($kind) needs a durable flow: it waits or keeps state that has to outlive a restart"
+    def message = s"node '$id' ($kind) waits, or reads something that does not end, and the flow is ephemeral (it has an HTTP in): it lives only while the request is served"
   }
 
-  /** A node that is the way in of a request (`core.http-in`) in a durable flow. */
-  final case class NeedsEphemeralFlow(id: String, kind: String) extends FlowError {
-    val code = "needs-ephemeral-flow"
-    val node: Option[String] = Some(id)
-    def message = s"node '$id' ($kind) only works in an ephemeral flow"
+  /** Several nodes consume what can be read once (the body of a request, as a stream). One node reads it, and its edges take it to
+    * every branch that needs it.
+    */
+  final case class ConsumedTwice(path: String, ids: List[String]) extends FlowError {
+    val code = "consumed-twice"
+    val node: Option[String] = ids.headOption
+    def message = s"'$path' can be read once, and the nodes ${ids.map(i => s"'$i'").mkString(", ")} read it: read it with one and connect its output to every branch"
   }
 
   /** A transient value that is badly declared: out of `transient.`, or in a flow that is ephemeral (where everything is). */

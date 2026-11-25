@@ -46,7 +46,10 @@ object InstanceEvent {
     * running: when the time comes the engine finishes it with `output`, without running it again, and after a restart it sets the
     * timer again from this event.
     */
-  final case class NodeSuspended(nodeId: String, attempt: Int, until: Long, output: NodeOutput, at: Long) extends InstanceEvent
+  final case class NodeSuspended(nodeId: String, attempt: Int, until: Long, output: NodeOutput, at: Long, signal: Option[String] = None) extends InstanceEvent
+
+  /** A signal that came from outside for a node that was waiting for it (see [[NodeOutput.signal]]); the node finishes with it. */
+  final case class SignalReceived(nodeId: String, name: String, payload: Json, at: Long) extends InstanceEvent
 
   /** The node will not run, because none of the edges that lead to it fired, for these `causes`. */
   final case class NodeDead(nodeId: String, causes: List[AuditEntry.Cause], at: Long) extends InstanceEvent
@@ -66,6 +69,7 @@ object InstanceEvent {
   private val nodeSucceeded = deriveEncoder[NodeSucceeded]
   private val nodeFailed = deriveEncoder[NodeFailed]
   private val nodeSuspended = deriveEncoder[NodeSuspended]
+  private val signalReceived = deriveEncoder[SignalReceived]
   private val nodeDead = deriveEncoder[NodeDead]
   private val joinWaiting = deriveEncoder[JoinWaiting]
   private val retried = deriveEncoder[Retried]
@@ -78,6 +82,7 @@ object InstanceEvent {
     case e: NodeFailed    => tag("node-failed", nodeFailed(e))
     case e: NodeSuspended => tag("node-suspended", nodeSuspended(e))
     case e: NodeDead      => tag("node-dead", nodeDead(e))
+    case e: SignalReceived => tag("signal-received", signalReceived(e))
     case e: JoinWaiting   => tag("join-waiting", joinWaiting(e))
     case e: Retried       => tag("retried", retried(e))
     case e: Finished      => tag("finished", finished(e))
@@ -91,6 +96,7 @@ object InstanceEvent {
       case "node-failed"    => deriveDecoder[NodeFailed].apply(c)
       case "node-suspended" => deriveDecoder[NodeSuspended].apply(c)
       case "node-dead"      => deriveDecoder[NodeDead].apply(c)
+      case "signal-received" => deriveDecoder[SignalReceived].apply(c)
       case "join-waiting"   => deriveDecoder[JoinWaiting].apply(c)
       case "retried"        => deriveDecoder[Retried].apply(c)
       case "finished"       => deriveDecoder[Finished].apply(c)

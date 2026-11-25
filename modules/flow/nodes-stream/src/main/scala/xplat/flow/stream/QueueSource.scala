@@ -113,6 +113,8 @@ object QueueSource {
     ),
     sideEffects = SideEffects.Read,
     ports = _ => StreamPorts.output(),
+    // It does not end: it needs a flow that outlives a request.
+    durability = Durability.Durable,
     checkParams = p => params(p).left.toOption.toList
   )
 

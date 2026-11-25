@@ -1,5 +1,6 @@
 package xplat.flow.engine
 
+import xplat.di.Container
 import cats.effect.{Async, Ref}
 import cats.implicits._
 import io.circe.Json
@@ -35,6 +36,9 @@ object InstanceActor {
   /** Sent when the time of a timer that was waiting comes. */
   final case class Wake(nodeId: String, attempt: Int) extends Command
 
+  /** A signal from outside for the nodes that wait for it (`nodeId` only that one): answers how many received it. */
+  final case class Signal(name: String, payload: Json, nodeId: Option[String], replyTo: ReplyTo[Int]) extends Command
+
   /** Sent when the actor comes up: nodes that were running when the process stopped are run again. */
   case object Resume extends Command
 
@@ -47,7 +51,8 @@ object InstanceActor {
       redactor: Redactor,
       nodeTimeout: FiniteDuration,
       types: F[Types],
-      transient: Option[F[Json]] = None
+      transient: Option[F[Json]] = None,
+      scopeOf: Option[InstanceState => F[Option[Container[F]]]] = None
   )(implicit F: Async[F]): Behavior[F, Command] =
     Behaviors.setup[F, Command] { ctx =>
       val catalog: NodeCatalog = registry.catalog
@@ -63,10 +68,11 @@ object InstanceActor {
           else l.copy(input = l.input.copy(state = l.input.state.deepMerge(Json.obj(FlowDef.TransientRoot -> t))))
         }
 
-      def launch(l: Launch): F[Unit] =
+      // Each node runs with the container of the instance (see `RunScope`).
+      def launch(state: InstanceState)(l: Launch): F[Unit] =
         F.start(
-          withTransient(l)
-            .flatMap(NodeExecutor.run(registry, nodeTimeout)(_))
+          (withTransient(l), scopeOf.fold(F.pure(Option.empty[Container[F]]))(_(state))).tupled
+            .flatMap { case (launch, scope) => NodeExecutor.run(registry, nodeTimeout, scope)(launch) }
             .flatMap(result => running.update(_ - ((l.nodeId, l.attempt))) >> (ctx.self ! NodeDone(l.nodeId, l.attempt, result)))
             .handleError(_ => ()) // The actor is gone: nobody is waiting for the answer.
         ).flatMap(fiber => running.update(_.updated((l.nodeId, l.attempt), fiber.cancel)))
@@ -94,9 +100,9 @@ object InstanceActor {
         for {
           _ <- hub.publish(id, entries.toList)
           _ <- InstanceSummary.of(after).traverse_(index.update)
-          _ <- (resumed ++ next.launches).traverse_(launch)
+          _ <- (resumed ++ next.launches).traverse_(launch(after))
           // A node that starts to wait gets its timer.
-          _ <- events.collect { case InstanceEvent.NodeSuspended(n, a, until, _, _) => (n, a, until) }.traverse_ { case (n, a, until) => timer(n, a, until, now) }
+          _ <- events.collect { case InstanceEvent.NodeSuspended(n, a, until, _, _, _) if until != Long.MaxValue => (n, a, until) }.traverse_ { case (n, a, until) => timer(n, a, until, now) }
         } yield persist(events)
       }
 
@@ -158,6 +164,12 @@ object InstanceActor {
                   effects <- proceed(state, failed ++ dead ++ List(InstanceEvent.Finished(InstanceState.Status.Failed, now)), now)
                   _ <- F.delay(replyTo ! Right(()))
                 } yield effects
+              }
+
+            case Signal(name, payload, nodeId, replyTo) =>
+              InstanceMachine.signal(state, name, payload, now, nodeId) match {
+                case Nil    => F.delay(replyTo ! 0).as(nothing)
+                case events => proceed(state, events, now).flatTap(_ => F.delay(replyTo ! events.size))
               }
 
             case Get(replyTo) => F.delay(replyTo ! state).as(nothing)

@@ -10,13 +10,11 @@ import xplat.flow.nodes.HttpInNode
 object EphemeralEndpoints {
 
   /** An endpoint: the flow, the node where the run starts, its method and its path. */
-  final case class Endpoint(flow: FlowDef, nodeId: String, method: String, path: HookPath)
+  final case class Endpoint(flow: FlowDef, nodeId: String, method: String, path: HookPath, streamsBody: Boolean = false)
 
   def of(flow: FlowDef): List[Endpoint] =
-    if (!flow.ephemeral) Nil
-    else
-      flow.nodes.filter(_.kind == HttpInNode.Kind).flatMap { n =>
-        HttpInNode.params(n.params).toOption.flatMap(p => HookPath.parse(p.path).toOption.filter(_.segments.nonEmpty).map(Endpoint(flow, n.id, p.httpMethod, _)))
+    flow.nodes.filter(_.kind == HttpInNode.Kind).flatMap { n =>
+        HttpInNode.params(n.params).toOption.flatMap(p => HookPath.parse(p.path).toOption.filter(_.segments.nonEmpty).map(Endpoint(flow, n.id, p.httpMethod, _, p.streamsBody)))
       }
 
   def enabled[F[_]: Monad](store: FlowStore[F], deployments: Deployments[F]): F[List[Endpoint]] =

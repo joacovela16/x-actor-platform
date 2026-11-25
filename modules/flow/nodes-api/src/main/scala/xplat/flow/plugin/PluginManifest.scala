@@ -14,13 +14,21 @@ import io.circe.{Decoder, DecodingFailure, Encoder, Json}
   *   lower case letters, digits and `-`; the prefix of the kinds of the plugin.
   * @param command
   *   for `process`: the executable and its arguments, run in the plugin's directory.
+  * @param requires
+  *   the plugins, by name, whose services this one uses: they are installed first, and without them this one is not loaded. Its
+  *   class loader sees what they export.
+  * @param exports
+  *   the packages (prefixes, such as `com.acme.geo.api.`) that the plugins requiring this one load from it, so both see the same
+  *   classes: the keys and the types of the services it publishes.
   */
 final case class PluginManifest(
     name: String,
     version: PluginManifest.Version,
     apiVersion: PluginManifest.Version,
     transport: PluginManifest.Transport,
-    command: List[String] = Nil
+    command: List[String] = Nil,
+    requires: List[String] = Nil,
+    exports: List[String] = Nil
 ) {
 
   /** The full name of one of its kinds of node: `ipa.lookup@1`. */
@@ -80,7 +88,10 @@ object PluginManifest {
       transport <- c.getOrElse[Transport]("transport")(Transport.Jvm)
       command <- c.getOrElse[List[String]]("command")(Nil)
       _ <- Either.raiseWhen(transport == Transport.Process && command.isEmpty)(DecodingFailure("a process plugin needs a command", c.history))
-    } yield PluginManifest(name, version, api, transport, command)
+      requires <- c.getOrElse[List[String]]("requires")(Nil)
+      exports <- c.getOrElse[List[String]]("exports")(Nil)
+      _ <- Either.raiseWhen(requires.contains(name))(DecodingFailure(s"'$name' requires itself", c.history))
+    } yield PluginManifest(name, version, api, transport, command, requires.distinct, exports.distinct)
   }
 
   implicit val encoder: Encoder[PluginManifest] = Encoder.instance { m =>
@@ -89,7 +100,9 @@ object PluginManifest {
       "version" -> Encoder[Version].apply(m.version),
       "apiVersion" -> Encoder[Version].apply(m.apiVersion),
       "transport" -> Encoder[Transport].apply(m.transport),
-      "command" -> Json.fromValues(m.command.map(Json.fromString))
+      "command" -> Json.fromValues(m.command.map(Json.fromString)),
+      "requires" -> Json.fromValues(m.requires.map(Json.fromString)),
+      "exports" -> Json.fromValues(m.exports.map(Json.fromString))
     )
   }
 }

@@ -1,5 +1,6 @@
 package xplat.flow.engine
 
+import xplat.di.Container
 import cats.effect.Temporal
 import cats.syntax.all._
 import io.circe.Json
@@ -58,7 +59,8 @@ object EphemeralRunner {
       types: Types,
       nodeTimeout: FiniteDuration,
       deadline: FiniteDuration,
-      parallelism: Int = 8
+      parallelism: Int = 8,
+      scope: Option[Container[F]] = None
   )(implicit F: Temporal[F]): F[Result] = {
     val catalog = registry.catalog
 
@@ -83,7 +85,7 @@ object EphemeralRunner {
         if (adv.state.status != Status.Running) F.pure(result(adv.state, decided))
         else if (adv.launches.isEmpty || guard <= 0) F.pure(result(adv.state.copy(status = Status.Failed), decided))
         else
-          F.parTraverseN(parallelism)(adv.launches)(l => NodeExecutor.run(registry, nodeTimeout)(l).map(l -> _)).flatMap { answers =>
+          F.parTraverseN(parallelism)(adv.launches)(l => NodeExecutor.run(registry, nodeTimeout, scope)(l).map(l -> _)).flatMap { answers =>
             F.realTime.map(_.toMillis).flatMap { at =>
               val (next, more) = answers.foldLeft((adv.state, Vector.empty[Result.Step])) { case ((st, acc), (l, answer)) =>
                 // A node that asks to wait is refused by the validator; if one does anyway, it fails here.

@@ -43,7 +43,7 @@ object DeleteNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/SQL",
     label = "Delete",
     description = "Deletes the rows of a table where the columns of 'where' have the given values.",
     config = ConfigSchema(

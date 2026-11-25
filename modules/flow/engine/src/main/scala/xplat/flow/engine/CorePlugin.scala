@@ -9,7 +9,7 @@ import xplat.flow.plugin.FlowPlugin
   */
 final class CorePlugin extends FlowPlugin {
   override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
-    Resource.pure(FlowPlugin.Installed(CoreNodes.registry[F](context.runner, CronSchedule.nextFire).types))
+    Resource.pure(FlowPlugin.Installed((CoreNodes.registry[F](context.runner, CronSchedule.nextFire).types :+ new xplat.flow.nodes.ForEachRunner[F](context.runner))))
 }
 
 object CorePlugin {

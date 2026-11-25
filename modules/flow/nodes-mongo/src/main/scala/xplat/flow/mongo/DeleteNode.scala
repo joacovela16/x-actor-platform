@@ -1,5 +1,6 @@
 package xplat.flow.mongo
 
+import xplat.flow.mongo.api.MongoPool
 import cats.effect.Async
 import io.circe.Json
 import xplat.flow.model._
@@ -41,7 +42,7 @@ object DeleteNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/MongoDB",
     label = "Delete (MongoDB)",
     description = "Deletes the first document that matches a filter, or all of them.",
     config = ConfigSchema(

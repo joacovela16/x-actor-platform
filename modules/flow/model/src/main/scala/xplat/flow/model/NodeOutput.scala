@@ -19,6 +19,10 @@ import io.circe.{Decoder, Encoder, Json}
   *   the answer is held until this time (milliseconds since the epoch): the node stays running, the wait is recorded, and when the
   *   time comes the engine finishes it with `values`, `port`, `memory` and `info`, without running it again. It survives a restart.
   *   A time that is not in the future makes no wait.
+  * @param signal
+  *   the node waits for the signal with this name, sent to its instance from outside (see `FlowEngine.signal`): when it comes,
+  *   the node finishes through [[NodeOutput.SignalPort]] with the payload of the signal as [[NodeOutput.SignalValue]]. With a
+  *   `suspendUntil` too, that is its timeout: if the time comes first, it finishes with this answer.
   */
 final case class NodeOutput(
     values: Map[String, Json] = Map.empty,
@@ -26,12 +30,21 @@ final case class NodeOutput(
     memory: Option[Json] = None,
     error: Option[String] = None,
     info: Map[String, Json] = Map.empty,
-    suspendUntil: Option[Long] = None
+    suspendUntil: Option[Long] = None,
+    signal: Option[String] = None
 ) {
   def failed: Boolean = error.isDefined
 }
 
 object NodeOutput {
+
+  /** The port and the value of a node that receives the signal it was waiting for. */
+  val SignalPort: String = "event"
+  val SignalValue: String = "event"
+
+  /** Waits for the signal `name`; at `timeoutAt`, if it has not come, it finishes through `timeoutPort`. */
+  def awaitSignal(name: String, timeoutAt: Option[Long], timeoutPort: String, info: Map[String, Json] = Map.empty): NodeOutput =
+    NodeOutput(port = timeoutPort, info = info, suspendUntil = timeoutAt, signal = Some(name))
 
   def ok(values: Map[String, Json] = Map.empty): NodeOutput = NodeOutput(values)
 
@@ -45,7 +58,7 @@ object NodeOutput {
 
   implicit val encoder: Encoder[NodeOutput] =
     Encoder
-      .forProduct6("values", "port", "memory", "error", "info", "suspendUntil")((o: NodeOutput) => (o.values, o.port, o.memory, o.error, o.info, o.suspendUntil))
+      .forProduct7("values", "port", "memory", "error", "info", "suspendUntil", "signal")((o: NodeOutput) => (o.values, o.port, o.memory, o.error, o.info, o.suspendUntil, o.signal))
       .mapJsonObject(_.filter { case (_, v) => !v.isNull })
 
   implicit val decoder: Decoder[NodeOutput] = Decoder.instance { c =>
@@ -56,6 +69,7 @@ object NodeOutput {
       error <- c.get[Option[String]]("error")
       info <- c.getOrElse[Map[String, Json]]("info")(Map.empty)
       suspendUntil <- c.get[Option[Long]]("suspendUntil")
-    } yield NodeOutput(values, port, memory, error, info, suspendUntil)
+      signal <- c.get[Option[String]]("signal")
+    } yield NodeOutput(values, port, memory, error, info, suspendUntil, signal)
   }
 }

@@ -239,4 +239,13 @@ class PluginLoaderTest extends AnyFreeSpec with Matchers {
       l.nodes.map(_.descriptor.kind) shouldBe List("example.x")
     }
   }
+
+  "a jar plugin is installed after the plugins of the server it requires, and one that requires a plugin that is not there fails" in {
+    val requiring = s"""{"name":"example","version":"1.0.0","apiVersion":"${FlowPlugin.ApiVersion}","transport":"jvm","requires":["base"]}"""
+    val missing = s"""{"name":"example","version":"2.0.0","apiVersion":"${FlowPlugin.ApiVersion}","transport":"jvm","requires":["ghost"]}"""
+    withPlugins(root => { install(root, "ok", requiring); install(root, "lost", missing) }, builtins = List(PluginLoader.Builtin("base", new Fake(List("base.x"))))) { l =>
+      l.statuses.find(_.dir == "ok").map(_.state.isInstanceOf[State.Loaded]) shouldBe Some(true)
+      failure(l, "lost") should include("requires ghost")
+    }
+  }
 }

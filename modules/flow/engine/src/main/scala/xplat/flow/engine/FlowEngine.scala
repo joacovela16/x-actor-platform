@@ -1,6 +1,7 @@
 package xplat.flow.engine
 
 import io.circe.Json
+import xplat.di.Service
 import xplat.flow.model.{FlowDef, NodeCatalog}
 
 /** Runs flows. An instance is one run of a flow: it has its own state, and it survives a restart because it is rebuilt from
@@ -26,7 +27,7 @@ trait FlowEngine[F[_]] {
   /** Runs an ephemeral flow from the node `entry` (see [[EphemeralRunner]]): in memory, with `state` as the state it starts with,
     * without journal or audit. It fails with [[FlowEngine.NotEphemeral]] if the flow is durable.
     */
-  def runEphemeral(flow: FlowDef, entry: String, state: Json, id: String): F[EphemeralRunner.Result]
+  def runEphemeral(flow: FlowDef, entry: String, state: Json, id: String, services: List[Service[F]] = Nil): F[EphemeralRunner.Result]
 
   /** The instance as it is now, or nothing if there is no such instance. */
   def status(id: InstanceId): F[Option[InstanceStatus]]
@@ -36,6 +37,11 @@ trait FlowEngine[F[_]] {
     * [[FlowEngine.InstanceNotFound]].
     */
   def cancel(id: InstanceId): F[Unit]
+
+  /** Sends the signal `name` with `payload` to the instance: the nodes that wait for it (only `nodeId`, if given) go on with it
+    * (see `core.await-event`). Answers how many received it, 0 if none was waiting. It fails with [[FlowEngine.InstanceNotFound]].
+    */
+  def signal(id: InstanceId, name: String, payload: Json, nodeId: Option[String] = None): F[Int]
 
   /** Runs the instance again, which has to have ended. Each node follows its run policy: one that succeeded last time and is
     * set to skip is not run again, unless its configuration or what it reads changed.

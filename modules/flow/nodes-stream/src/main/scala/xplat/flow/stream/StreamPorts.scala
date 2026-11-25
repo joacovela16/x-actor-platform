@@ -8,9 +8,9 @@ import scala.concurrent.duration._
 /** The ports and small pieces that the stream nodes have in common. */
 object StreamPorts {
 
-  val SourceCategory: String = "Stream sources"
-  val OperatorCategory: String = "Stream operators"
-  val SinkCategory: String = "Stream sinks"
+  val SourceCategory: String = "Stream/Sources"
+  val OperatorCategory: String = "Stream/Operators"
+  val SinkCategory: String = "Stream/Sinks"
 
   /** One stream of anything leaves through `out`. */
   def output(tpe: DataType = DataType.AnyJson): List[Port] = List(Port(Port.Out, stream = Some(tpe)))

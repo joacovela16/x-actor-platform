@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MoonIcon, MonitorIcon, SunIcon } from 'lucide-react';
+import { LogOutIcon, MenuIcon, MoonIcon, MonitorIcon, SunIcon, XIcon } from 'lucide-react';
 import { api } from './api/client';
 import type { CatalogEntry, EntityKind } from './api/types';
 import { ConnectionsView, TriggersView } from './views/AdminView';
@@ -83,15 +83,19 @@ function readTheme(): Theme {
   return 'auto';
 }
 
-export default function App() {
+export default function App({ user = null, onLogout }: { user?: string | null; onLogout?: () => void } = {}) {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(readTheme);
+  const [menuOpen, setMenuOpen] = useState(false);
   const dirtyRef = useRef(false);
 
   useEffect(() => {
-    const onHash = () => setRoute(parseRoute(window.location.hash));
+    const onHash = () => {
+      setRoute(parseRoute(window.location.hash));
+      setMenuOpen(false);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -155,35 +159,58 @@ export default function App() {
     { hash: '#/plugins', label: 'Plugins', active: route.name === 'plugins' },
     { hash: '#/bundle', label: 'Mover', active: route.name === 'bundle' },
   ];
+  const navButtons = nav.map((n) => (
+    <Button
+      key={n.hash}
+      href={n.hash}
+      variant="ghost"
+      size="sm"
+      className={cn('justify-start font-semibold', n.active ? 'bg-base-200 text-base-content' : 'text-base-content/60')}
+      aria-current={n.active ? 'page' : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        setMenuOpen(false);
+        navigate(n.hash);
+      }}
+    >
+      {n.label}
+    </Button>
+  ));
   const ThemeIcon = theme === 'auto' ? MonitorIcon : theme === 'dark' ? MoonIcon : SunIcon;
   const themeLabel = theme === 'auto' ? 'auto' : theme === 'dark' ? 'oscuro' : 'claro';
 
   return (
     <AppContext.Provider value={ctx}>
-        <div className="flex min-h-full flex-col bg-base-200 text-base-content">
-          <header className="sticky top-0 z-10 flex h-13 shrink-0 items-center gap-2 border-b border-base-300 bg-base-100 px-3 sm:px-4">
-            <nav className="flex flex-1 flex-wrap items-center gap-1">
-              {nav.map((n) => (
-                <Button
-                  key={n.hash}
-                  href={n.hash}
-                  variant="ghost"
-                  size="sm"
-                  className={cn('font-semibold', n.active ? 'bg-base-200 text-base-content' : 'text-base-content/60')}
-                  aria-current={n.active ? 'page' : undefined}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(n.hash);
-                  }}
-                >
-                  {n.label}
+        <div className="flex min-h-dvh flex-col bg-base-200 text-base-content">
+          <header className="sticky top-0 z-20 shrink-0 border-b border-base-300 bg-base-100">
+            <div className="flex h-13 items-center gap-2 px-3 sm:px-4">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="lg:hidden"
+                onClick={() => setMenuOpen((o) => !o)}
+                aria-label={menuOpen ? 'Cerrar el menú' : 'Abrir el menú'}
+                aria-expanded={menuOpen}
+              >
+                {menuOpen ? <XIcon /> : <MenuIcon />}
+              </Button>
+              <span className="truncate font-semibold lg:hidden">{nav.find((n) => n.active)?.label ?? 'Flow'}</span>
+              <nav className="hidden flex-1 flex-wrap items-center gap-1 lg:flex">{navButtons}</nav>
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <Button type="button" variant="ghost" size="sm" onClick={cycleTheme} title={`Tema: ${themeLabel}`}>
+                  <ThemeIcon />
+                  <span className="hidden sm:inline">Tema: {themeLabel}</span>
                 </Button>
-              ))}
-            </nav>
-            <Button type="button" variant="ghost" size="sm" onClick={cycleTheme} title="Tema">
-              <ThemeIcon />
-              Tema: {themeLabel}
-            </Button>
+                {onLogout && (
+                  <Button type="button" variant="ghost" size="sm" onClick={onLogout} title={`Salir (${user ?? ''})`}>
+                    <LogOutIcon />
+                    <span className="hidden max-w-32 truncate sm:inline">{user}</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+            {menuOpen && <nav className="grid grid-cols-2 gap-1 border-t border-base-300 p-2 lg:hidden">{navButtons}</nav>}
           </header>
 
           {catalogError && (

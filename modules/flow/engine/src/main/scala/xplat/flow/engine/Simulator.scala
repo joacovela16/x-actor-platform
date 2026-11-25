@@ -145,6 +145,10 @@ object Simulator {
       events.foldLeft((state, List.empty[InstanceEvent], tick)) { case ((st, acc, t), e) =>
         val after = InstanceMachine(st, e)
         e match {
+          // A node that waits for a signal receives it at once, with an empty payload.
+          case w: NodeSuspended if w.signal.isDefined =>
+            val got = InstanceMachine.signal(after, w.signal.get, io.circe.Json.obj(), t, Some(w.nodeId))
+            (got.foldLeft(after)(InstanceMachine.apply), acc ++ (e :: got), t)
           case w: NodeSuspended =>
             val woken = InstanceMachine.wake(after, w.nodeId, w.attempt, w.until)
             (woken.foldLeft(after)(InstanceMachine.apply), acc ++ (e :: woken), math.max(t, w.until + 1))

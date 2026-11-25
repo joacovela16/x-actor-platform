@@ -1,5 +1,4 @@
 import type { FlowDef, FlowMode, OutputDecl } from '../api/types';
-import { SearchSelect } from '@/components/ui/search-select';
 import { OutputsEditor } from './OutputsEditor';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
@@ -8,11 +7,12 @@ interface Props {
   flow: FlowDef;
   paths: string[];
   onChange: (patch: Partial<FlowDef>) => void;
+  /** Sale de los nodos: con un «HTTP in» el flujo es efímero. */
+  mode: FlowMode;
 }
 
-/** Propiedades del flujo: nombre, modo, inputs, valores en memoria (transient) y outputs (con target en el estado propio del flujo). */
-export function FlowSettings({ flow, paths, onChange }: Props) {
-  const mode: FlowMode = flow.mode ?? 'durable';
+/** Propiedades del flujo: nombre, modo (que se ve, no se elige), inputs, valores en memoria (transient) y outputs (con target en el estado propio del flujo). */
+export function FlowSettings({ flow, paths, onChange, mode }: Props) {
   return (
     <div className="props">
       <h2>Flujo</h2>
@@ -21,19 +21,11 @@ export function FlowSettings({ flow, paths, onChange }: Props) {
         <Input  value={flow.name} onChange={(e) => onChange({ name: e.target.value })} />
       </FormField>
       <FormField label="Modo">
-        <SearchSelect<FlowMode>
-          aria-label="Modo"
-          value={mode}
-          onChange={(m) => onChange({ mode: m === 'durable' ? undefined : m, ...(m === 'ephemeral' ? { transient: undefined } : {}) })}
-          options={[
-            { value: 'durable', label: 'durable: instancia en el journal, auditada, puede esperar' },
-            { value: 'ephemeral', label: 'efímero: en memoria mientras se atiende una petición' },
-          ]}
-        />
+        <span className="text-sm font-semibold">{mode === 'ephemeral' ? 'efímero' : 'durable'}</span>
         <span className="text-xs text-base-content/60">
           {mode === 'ephemeral'
-            ? 'La puerta de entrada: empieza en nodos «HTTP in», arma un estado que se descarta al responder (usuario, token, permisos…) y llama a flujos durables con «Run flow». No deja instancia ni auditoría; sirve sus rutas solo si está habilitado.'
-            : 'Cada ejecución es una instancia que sobrevive a reinicios y queda auditada.'}
+            ? 'Tiene un nodo «HTTP in»: corre en memoria mientras se atiende la petición, sin instancia ni auditoría, y llama a flujos durables con «Run flow». Sirve sus rutas solo si está habilitado.'
+            : 'Cada ejecución es una instancia que sobrevive a reinicios y queda auditada. Agregar un nodo «HTTP in» lo vuelve efímero.'}
         </span>
       </FormField>
 

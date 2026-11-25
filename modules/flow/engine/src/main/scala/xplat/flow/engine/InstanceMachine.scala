@@ -39,7 +39,11 @@ object InstanceMachine {
     case NodeStarted(id, attempt, hash, reads, at) =>
       update(s, id)(_.copy(status = NodeStatus.Running, attempt = attempt, hash = Some(hash), port = None, outputs = Map.empty, error = None, reads = reads, startedAt = at, waitingOn = Nil, suspended = None, info = None))
 
-    case NodeSuspended(id, _, until, output, _) => update(s, id)(_.copy(suspended = Some(Suspension(until, output))))
+    case NodeSuspended(id, _, until, output, _, signal) => update(s, id)(_.copy(suspended = Some(Suspension(until, output, signal))))
+
+    // The node finishes with the payload, as its output `event` if it declared it.
+    case SignalReceived(id, _, payload, at) =>
+      apply(s, NodeSucceeded(id, NodeOutput.SignalPort, Map(NodeOutput.SignalValue -> payload), None, reused = false, at = at))
 
     case NodeSucceeded(id, port, values, memory, reused, _, info, hash) =>
       val written = write(s, id, values)
@@ -261,7 +265,17 @@ object InstanceMachine {
     * crash.
     */
   def suspended(s: InstanceState): List[(String, Int, Long)] =
-    s.nodes.toList.sortBy(_._1).collect { case (id, r) if r.status == NodeStatus.Running && r.suspended.isDefined => (id, r.attempt, r.suspended.get.until) }
+    s.nodes.toList.sortBy(_._1).collect { case (id, r) if r.status == NodeStatus.Running && r.suspended.exists(!_.forever) => (id, r.attempt, r.suspended.get.until) }
+
+  /** The nodes that wait for a signal, by name of the signal, for the status of the instance. */
+  def awaiting(s: InstanceState): List[(String, String)] =
+    s.nodes.toList.sortBy(_._1).collect { case (id, r) if r.status == NodeStatus.Running => r.suspended.flatMap(_.signal).map(id -> _) }.flatten
+
+  /** The events for a signal: every node that waits for `name` (only `nodeId` if given) finishes with the payload. Nothing if no
+    * node waits for it.
+    */
+  def signal(s: InstanceState, name: String, payload: Json, now: Long, nodeId: Option[String] = None): List[InstanceEvent] =
+    awaiting(s).collect { case (id, n) if n == name && nodeId.forall(_ == id) => SignalReceived(id, name, payload, now) }
 
   /** The events for a timer whose time has come: the node finishes with what it answered when it started to wait. Nothing if it
     * is not waiting in that attempt (it came late, or twice).
@@ -304,6 +318,8 @@ object InstanceMachine {
           // A node that waits stays running until its time comes; a time that is not in the future is no wait.
           case Right(output) =>
             output.suspendUntil match {
+              case _ if output.signal.isDefined =>
+                List(NodeSuspended(nodeId, attempt, output.suspendUntil.getOrElse(Long.MaxValue), output.copy(suspendUntil = None, signal = None), now, output.signal))
               case Some(until) if until > now => List(NodeSuspended(nodeId, attempt, until, output.copy(suspendUntil = None), now))
               case _                          => List(NodeSucceeded(nodeId, output.port, output.values, output.memory, reused = false, at = now, info = output.info))
             }

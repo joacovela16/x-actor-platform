@@ -21,8 +21,10 @@ object InstanceStatus {
     *   the port a node that finished went on through.
     * @param fireAt
     *   a timer that waits: when it will go on (milliseconds since the epoch).
+    * @param signal
+    *   the signal that the node waits for (see `core.await-event`).
     */
-  final case class Node(status: NodeStatus, port: Option[String], error: Option[String], fireAt: Option[Long] = None, metrics: Option[Json] = None)
+  final case class Node(status: NodeStatus, port: Option[String], error: Option[String], fireAt: Option[Long] = None, metrics: Option[Json] = None, signal: Option[String] = None)
 
   /** The view of an instance that has started. The nodes of a stream segment, which run as one step, show the status of the
     * segment, each with its own metrics: from `live` (the snapshots of the segments that are running, by anchor) while it runs,
@@ -30,7 +32,7 @@ object InstanceStatus {
     */
   def from(s: InstanceState, live: Map[String, Json] = Map.empty): Option[InstanceStatus] =
     s.flow.map { flow =>
-      val own = s.nodes.map { case (id, r) => id -> Node(r.status, r.port, r.error, r.suspended.map(_.until)) }
+      val own = s.nodes.map { case (id, r) => id -> Node(r.status, r.port, r.error, r.suspended.filterNot(_.forever).map(_.until), None, r.suspended.flatMap(_.signal)) }
       val segments = s.graph.toList.flatMap(_.nodes).filter(_.kind == StreamSegments.SegmentKind).map { seg =>
         val run = s.nodes.getOrElse(seg.id, InstanceState.NodeRun())
         val snapshot =
@@ -51,7 +53,7 @@ object InstanceStatus {
   private def dropNulls(json: Json): Json = json.mapObject(_.filter { case (_, v) => !v.isNull })
 
   implicit val nodeEncoder: Encoder[Node] = Encoder.instance { n =>
-    dropNulls(Json.obj("status" -> Encoder[NodeStatus].apply(n.status), "port" -> Encoder[Option[String]].apply(n.port), "error" -> Encoder[Option[String]].apply(n.error), "fireAt" -> Encoder[Option[Long]].apply(n.fireAt), "metrics" -> Encoder[Option[Json]].apply(n.metrics)))
+    dropNulls(Json.obj("status" -> Encoder[NodeStatus].apply(n.status), "port" -> Encoder[Option[String]].apply(n.port), "error" -> Encoder[Option[String]].apply(n.error), "fireAt" -> Encoder[Option[Long]].apply(n.fireAt), "metrics" -> Encoder[Option[Json]].apply(n.metrics), "signal" -> Encoder[Option[String]].apply(n.signal)))
   }
 
   implicit val encoder: Encoder[InstanceStatus] = Encoder.instance { s =>

@@ -33,12 +33,8 @@ final case class FlowDef(
     version: Int = FlowDef.CurrentVersion,
     layout: Map[String, Position] = Map.empty,
     tests: List[FlowTest] = Nil,
-    mode: FlowMode = FlowMode.Durable,
     transient: List[OutputDecl] = Nil
-) {
-
-  def ephemeral: Boolean = mode == FlowMode.Ephemeral
-}
+)
 
 object FlowDef {
 
@@ -52,11 +48,12 @@ object FlowDef {
   /** Where the transient values are in the state that the nodes see. */
   val TransientRoot: String = "transient"
 
-  /** The layout, the tests, the mode and the transient values are written only when they are not the default. */
+  /** The layout, the tests and the transient values are written only when they are not the default. The mode is not written: it
+    * follows from the nodes (see [[FlowMode.of]]).
+    */
   implicit val encoder: Encoder[FlowDef] = Encoder.instance { f =>
     val json = core(f)
-    val withMode = if (f.mode == FlowMode.Durable) json else json.mapObject(_.add("mode", Encoder[FlowMode].apply(f.mode)))
-    val withTransient = if (f.transient.isEmpty) withMode else withMode.mapObject(_.add("transient", Encoder[List[OutputDecl]].apply(f.transient)))
+    val withTransient = if (f.transient.isEmpty) json else json.mapObject(_.add("transient", Encoder[List[OutputDecl]].apply(f.transient)))
     val withLayout = if (f.layout.isEmpty) withTransient else withTransient.mapObject(_.add("layout", Encoder[Map[String, Position]].apply(f.layout)))
     if (f.tests.isEmpty) withLayout else withLayout.mapObject(_.add("tests", Encoder[List[FlowTest]].apply(f.tests)))
   }
@@ -73,8 +70,7 @@ object FlowDef {
       edges <- c.getOrElse[List[Edge]]("edges")(Nil)
       layout <- c.getOrElse[Map[String, Position]]("layout")(Map.empty)
       tests <- c.getOrElse[List[FlowTest]]("tests")(Nil)
-      mode <- c.getOrElse[FlowMode]("mode")(FlowMode.Durable)
       transient <- c.getOrElse[List[OutputDecl]]("transient")(Nil)
-    } yield FlowDef(id, name, nodes, edges, inputs, outputs, revision, version, layout, tests, mode, transient)
+    } yield FlowDef(id, name, nodes, edges, inputs, outputs, revision, version, layout, tests, transient)
   }
 }

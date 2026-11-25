@@ -74,8 +74,14 @@ object Audit {
       case NodeDead(id, causes, at) =>
         NodeSkipped(0, at, id, kindOf(id), run(id).attempt + 1, Decision.DeadBranch(causes)) :: edges(id, None, at)
 
-      case NodeSuspended(id, _, until, _, at) =>
+      case NodeSuspended(id, _, until, _, at, None) =>
         List(NodeWaiting(0, at, id, Decision.Scheduled(until)))
+
+      case NodeSuspended(id, _, until, _, at, Some(name)) =>
+        List(NodeWaiting(0, at, id, Decision.AwaitingSignal(name, Some(until).filter(_ != Long.MaxValue))))
+
+      case SignalReceived(id, _, payload, at) =>
+        project(before, NodeSucceeded(id, xplat.flow.model.NodeOutput.SignalPort, Map(xplat.flow.model.NodeOutput.SignalValue -> payload), None, reused = false, at = at), redactor)
 
       case JoinWaiting(id, pending, at) =>
         List(NodeWaiting(0, at, id, Decision.WaitingJoin(pending.flatMap(parseEdge(flow, id, _)))))

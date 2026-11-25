@@ -57,7 +57,7 @@ object QueryNode {
 
   val descriptor: NodeDescriptor = NodeDescriptor(
     kind = Kind,
-    category = "Database",
+    category = "Database/SQL",
     label = "Query",
     description = "Reads rows with an SQL SELECT and writes them in the state as a list of objects (rows, count, first).",
     config = ConfigSchema(

@@ -3,16 +3,12 @@ package xplat.flow.mongo
 import cats.effect.{Async, Resource}
 import cats.syntax.all._
 import com.mongodb.client.{MongoClients, MongoDatabase}
+import xplat.di.Container
+import xplat.flow.mongo.api.{MongoKeys, MongoPool}
 import xplat.flow.nodes.{ClientPool, Connections}
 
-/** The MongoDB clients, kept in the [[ClientPool]] of the server: one per resolved connection, shared by every node and instance. */
-trait MongoPool[F[_]] {
-
-  /** Lends the database of this connection, on its client, while `f` runs. */
-  def use[A](connection: Connections.Resolved)(f: MongoDatabase => F[A]): F[A]
-}
-
-object MongoPool {
+/** The [[MongoPool]] on the [[ClientPool]] of the server. */
+object MongoPools {
 
   def kind[F[_]](implicit A: Async[F]): ClientPool.Kind[F, MongoDatabase] =
     new ClientPool.Kind[F, MongoDatabase] {
@@ -30,6 +26,12 @@ object MongoPool {
       def use[A](c: Connections.Resolved)(f: MongoDatabase => F[A]): F[A] = clients.use(k, c)(f)
     }
   }
+
+  /** The pool that the plugin `mongo` published in `services`, looked up on each use (it can be installed later than the user). */
+  def published[F[_]: Async](services: Container[F]): MongoPool[F] =
+    new MongoPool[F] {
+      def use[A](c: Connections.Resolved)(f: MongoDatabase => F[A]): F[A] = services.get(MongoKeys.Pool[F]).flatMap(_.use(c)(f))
+    }
 
   /** A pool of its own (for tests and for a server without a shared one). */
   def make[F[_]: Async]: Resource[F, MongoPool[F]] = ClientPool.make[F]().map(on[F])

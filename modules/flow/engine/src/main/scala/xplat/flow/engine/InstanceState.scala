@@ -64,7 +64,11 @@ object InstanceState {
   }
 
   /** A node that is waiting for a time: what it answers when it comes. */
-  final case class Suspension(until: Long, output: NodeOutput)
+  final case class Suspension(until: Long, output: NodeOutput, signal: Option[String] = None) {
+
+    /** It waits for a signal with no timeout. */
+    def forever: Boolean = until == Long.MaxValue
+  }
   object Suspension {
     implicit val codec: Codec[Suspension] = deriveCodec
   }

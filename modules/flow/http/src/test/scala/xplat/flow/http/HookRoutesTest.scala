@@ -202,8 +202,7 @@ class HookRoutesTest extends HttpSpec {
         NodeDef("in", HttpInNode.Kind, json("""{"method":"GET","path":"items/{id}"}"""), req),
         NodeDef("ok", RespondNode.Kind, json("""{"status":200,"body":"request.params.id"}"""))
       ),
-      List(Edge("in", "ok")),
-      mode = FlowMode.Ephemeral
+      List(Edge("in", "ok"))
     )
     for {
       saved <- app.save(api)
