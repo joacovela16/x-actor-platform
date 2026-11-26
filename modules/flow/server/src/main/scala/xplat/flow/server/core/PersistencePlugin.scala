@@ -1,5 +1,7 @@
 package xplat.flow.server.core
 
+import xplat.di.Container
+
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import xplat.core.io.actor.IOActorSystem
@@ -18,7 +20,7 @@ import xplat.flow.server.{MongoState, ServerConfig, ServerKeys}
   */
 final class PersistencePlugin(config: ServerConfig, entities: List[EntityDef] = Nil) extends FlowPlugin {
 
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] = {
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] = {
     val inFiles = config.database == ServerConfig.Database.Sqlite
     val inMongo = config.database == ServerConfig.Database.Mongo
     // The definitions, triggers and connections go where the instances go: files of the data directory, or MongoDB.

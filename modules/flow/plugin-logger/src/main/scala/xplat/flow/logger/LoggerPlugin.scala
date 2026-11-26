@@ -1,5 +1,7 @@
 package xplat.flow.logger
 
+import xplat.di.Container
+
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import io.circe.Json
@@ -13,7 +15,7 @@ import xplat.flow.plugin.FlowPlugin
   */
 final class LoggerPlugin extends FlowPlugin {
 
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
     Resource.pure(FlowPlugin.Installed(List(new LoggerPlugin.Log[F])))
 }
 

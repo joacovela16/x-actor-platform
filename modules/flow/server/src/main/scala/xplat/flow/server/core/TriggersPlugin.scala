@@ -1,5 +1,7 @@
 package xplat.flow.server.core
 
+import xplat.di.Container
+
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import xplat.di.Key.declare
@@ -16,8 +18,7 @@ final class TriggersPlugin extends FlowPlugin {
 
   override def requires: List[String] = List(PersistencePlugin.Name, ConnectionsPlugin.Name, EnginePlugin.Name)
 
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] = {
-    val services = context.services.getOrElse(throw new IllegalStateException("the triggers need the server's container"))
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] = {
     def get[T](k: xplat.di.Key.Single[T]): Resource[F, T] = Resource.eval(services.get(k))
     val start: Resource[F, Unit] =
       for {

@@ -1,5 +1,8 @@
 package xplat.flow.nodes
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import cats.effect.kernel.{Async, Resource}
 import xplat.flow.plugin.FlowPlugin
 
@@ -7,8 +10,8 @@ import xplat.flow.plugin.FlowPlugin
   * they read from the context each time they run.
   */
 final class EntityPlugin extends FlowPlugin {
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
-    Resource.pure(FlowPlugin.Installed(EntityNodes.nodes[F](context.entities)))
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
+    Resource.pure(FlowPlugin.Installed(EntityNodes.nodes[F](services.entities)))
 }
 
 object EntityPlugin {

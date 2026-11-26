@@ -1,11 +1,13 @@
 package xplat.flow.plugin
 
+
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import io.circe.parser.decode
 import xplat.flow.entity.EntityDef
 import xplat.flow.model.{DataType, NodeDescriptor, NodeInput, NodeOutput, StateRead}
 import xplat.di.{Container, Service}
+import xplat.flow.plugin.FlowServices._
 import xplat.flow.nodes.{ConnectionKind, NodeType, ScopedNodeType, Template, TriggerSource}
 import xplat.flow.plugin.PluginManifest.Transport
 import xplat.flow.plugin.PluginStatus.State
@@ -28,7 +30,7 @@ import scala.jdk.StreamConverters._
   * same major of a plugin, a kind of connection that belongs to someone else or a kind of node named twice make it fail too.
   *
   * Plugins are installed after those they require (`requires`): one whose required plugins are not loaded fails, and so does one
-  * whose services need keys that nobody published. What a plugin publishes goes to the container of the context
+  * whose services need keys that nobody published. What a plugin publishes goes to the container
   * ([[FlowPlugin.Context.services]]) and is removed when the plugins are released; what it gives per run is in
   * [[Loaded.perRun]], for the engine to put in the container of each run.
   */
@@ -71,7 +73,7 @@ object PluginLoader {
     */
   def load[F[_]](
       settings: Settings,
-      context: FlowPlugin.Context[F],
+      container: Container[F],
       builtInConnectionKinds: Set[String],
       log: String => F[Unit],
       builtins: List[Builtin] = Nil
@@ -79,7 +81,7 @@ object PluginLoader {
     val reserved = builtInConnectionKinds ++ builtins.flatMap(_.plugin.connectionKinds.map(_.kind))
     val start = Acc[F](Nil, Nil, Nil, Set.empty, builtInConnectionKinds, Nil, Map.empty, Nil)
     for {
-      afterBuiltins <- builtinsInOrder(builtins).foldLeft(Resource.pure[F, Acc[F]](start))((acc, b) => acc.flatMap(a => builtin(b, context, a)))
+      afterBuiltins <- builtinsInOrder(builtins).foldLeft(Resource.pure[F, Acc[F]](start))((acc, b) => acc.flatMap(a => builtin(b, container, a)))
       dirs <- Resource.eval(F.blocking(subdirectories(settings.dir)))
       manifests <- Resource.eval(dirs.traverse(d => F.blocking(readManifest(d)).map(d -> _)))
       // Newest first, so that when two majors of a plugin declare the same kind of connection, the newest keeps it; and each one
@@ -88,7 +90,7 @@ object PluginLoader {
       ordered = afterRequired(sorted, afterBuiltins.names)
       builtinNames = builtins.map(_.name).toSet
       results <- ordered.foldLeft(Resource.pure[F, Acc[F]](afterBuiltins)) { case (acc, (dir, manifest)) =>
-        acc.flatMap(a => one(settings.dir, dir, manifest, context, reserved, builtinNames, log, a))
+        acc.flatMap(a => one(settings.dir, dir, manifest, container, reserved, builtinNames, log, a))
       }
       loaded = Loaded(results.nodes, results.connectionKinds, results.statuses.reverse, results.entities, results.triggers, results.perRun, results.starts)
       _ <- Resource.eval(
@@ -98,12 +100,12 @@ object PluginLoader {
   }
 
   /** Installs a plugin of the server; whatever is wrong with it stops the start. */
-  private def builtin[F[_]](b: Builtin, context: FlowPlugin.Context[F], acc: Acc[F])(implicit F: Async[F]): Resource[F, Acc[F]] = {
+  private def builtin[F[_]](b: Builtin, container: Container[F], acc: Acc[F])(implicit F: Async[F]): Resource[F, Acc[F]] = {
     def fail(problem: String) = Resource.raiseError[F, Acc[F], Throwable](Problem(s"built-in plugin ${b.name}: $problem"))
     val missing = b.plugin.requires.filterNot(acc.names.contains)
     if (missing.nonEmpty) fail(s"it requires ${missing.mkString(", ")}, which must be installed before it")
     else
-    b.plugin.install[F](context).flatMap { installed =>
+    b.plugin.install[F](container).flatMap { installed =>
       val nodes = installed.nodes
       val conns = b.plugin.connectionKinds
       val entities = b.plugin.entities
@@ -121,7 +123,7 @@ object PluginLoader {
           case None =>
             val manifest = PluginManifest(b.name, BuiltinVersion, BuiltinVersion, Transport.Jvm, requires = b.plugin.requires)
             val status = PluginStatus(b.name, Some(manifest), State.Loaded(kinds, conns.map(_.kind), entities.map(_.name), installed.triggers.map(_.kind).distinct), builtin = true)
-            (publish(b.name, installed.services, context) <* gather(context, nodes, conns, installed.triggers, installed.perRun, entities.map(b.name -> _))).flatMap {
+            (publish(b.name, installed.services, container) <* gather(container, nodes, conns, installed.triggers, installed.perRun, entities.map(b.name -> _))).flatMap {
               case Left(problem) => fail(problem)
               case Right(()) =>
                 Resource.pure[F, Acc[F]](
@@ -204,11 +206,10 @@ object PluginLoader {
   /** Puts what a plugin publishes in the global container, for as long as the plugins are installed. Keys taken already, or
     * services that need keys nobody published, are a problem, and nothing of the plugin stays.
     */
-  private def publish[F[_]](plugin: String, services: List[Service[F]], context: FlowPlugin.Context[F])(implicit F: Async[F]): Resource[F, Either[String, Unit]] =
-    (context.services, services) match {
-      case (_, Nil) => Resource.pure(Right(()))
-      case (None, _) => Resource.pure(Left("it publishes services, and this server has no container for them"))
-      case (Some(container), _) =>
+  private def publish[F[_]](plugin: String, services: List[Service[F]], container: Container[F])(implicit F: Async[F]): Resource[F, Either[String, Unit]] =
+    services match {
+      case Nil => Resource.pure(Right(()))
+      case _ =>
         Resource
           .makeCase(container.provide(services: _*).attempt) {
             case (Right(registration), _) => registration.remove.attempt.void
@@ -225,17 +226,17 @@ object PluginLoader {
     }
 
   /** Puts what a plugin brings under the multiple keys of [[FlowKeys]], for the core plugins that gather it (the engine, the
-    * connections...), for as long as the plugins are installed. Nothing without a container.
+    * connections...), for as long as the plugins are installed.
     */
   private def gather[F[_]](
-      context: FlowPlugin.Context[F],
+      container: Container[F],
       nodes: List[NodeType[F]],
       conns: List[ConnectionKind],
       triggers: List[TriggerSource[F]],
       perRun: List[Service[F]],
       entities: List[(String, EntityDef)]
   )(implicit F: Async[F]): Resource[F, Unit] =
-    context.services.fold(Resource.unit[F]) { c =>
+    Some(container).fold(Resource.unit[F]) { c =>
       import xplat.di.Key.declare
       val all: List[Service[F]] =
         nodes.map(n => FlowKeys.Nodes[F].pure[F](n)) ++ conns.map(k => FlowKeys.ConnectionKinds.pure[F](k)) ++
@@ -248,7 +249,7 @@ object PluginLoader {
       root: Path,
       dir: Path,
       manifest: Either[String, PluginManifest],
-      context: FlowPlugin.Context[F],
+      container: Container[F],
       builtIn: Set[String],
       builtinNames: Set[String],
       log: String => F[Unit],
@@ -270,12 +271,12 @@ object PluginLoader {
       case Right(m) =>
         val loaded: Resource[F, (List[NodeType[F]], List[ConnectionKind], List[EntityDef], List[TriggerSource[F]], FlowPlugin.Installed[F], Option[ClassLoader])] =
           m.transport match {
-            case Transport.Jvm => jvm(dir, m, context, m.requires.flatMap(acc.exports.get))
+            case Transport.Jvm => jvm(dir, m, container, m.requires.flatMap(acc.exports.get))
             case Transport.Process =>
-              ProcessPlugin.load(dir, m, context.connections, line => log(s"[${m.id}] $line")).map { case (n, c, e) => (n, c, e, List.empty[TriggerSource[F]], FlowPlugin.Installed[F](Nil), None) }
+              ProcessPlugin.load(dir, m, container.connections, line => log(s"[${m.id}] $line")).map { case (n, c, e) => (n, c, e, List.empty[TriggerSource[F]], FlowPlugin.Installed[F](Nil), None) }
           }
         val published = loaded.flatMap { case (nodes, conns, entities, triggers, installed, loader) =>
-          publish(m.name, installed.services, context).evalMap(r => F.fromEither(r.leftMap(Problem(_)))).as((nodes.map(rename(m, _)), conns, entities, triggers, installed.perRun, loader, installed.start))
+          publish(m.name, installed.services, container).evalMap(r => F.fromEither(r.leftMap(Problem(_)))).as((nodes.map(rename(m, _)), conns, entities, triggers, installed.perRun, loader, installed.start))
         }
         published.attempt.flatMap {
           case Left(e) => Resource.pure[F, Acc[F]](acc.failed(PluginStatus(rel, Some(m), State.Failed(reason(e)))).copy(ids = acc.ids + m.id))
@@ -287,7 +288,7 @@ object PluginLoader {
                 val fresh = conns.filterNot(c => acc.taken.contains(c.kind))
                 val freshEntities = entities.filterNot(e => acc.owners.contains(e.name))
                 val status = PluginStatus(rel, Some(m), State.Loaded(nodes.map(_.descriptor.kind), conns.map(_.kind), entities.map(_.name), triggers.map(_.kind).distinct))
-                gather(context, nodes, fresh, triggers, perRun, freshEntities.map(m.id -> _)).as(Acc(
+                gather(container, nodes, fresh, triggers, perRun, freshEntities.map(m.id -> _)).as(Acc(
                   acc.nodes ++ nodes,
                   acc.connectionKinds ++ fresh,
                   status :: acc.statuses,
@@ -310,7 +311,7 @@ object PluginLoader {
   /** The nodes and the kinds of connection of a `jvm` plugin, what it installed and its class loader. `required` are what the
     * plugins it requires export, which its class loader takes from them.
     */
-  private def jvm[F[_]](dir: Path, m: PluginManifest, context: FlowPlugin.Context[F], required: List[PluginClassLoader.Export])(implicit
+  private def jvm[F[_]](dir: Path, m: PluginManifest, container: Container[F], required: List[PluginClassLoader.Export])(implicit
       F: Async[F]
   ): Resource[F, (List[NodeType[F]], List[ConnectionKind], List[EntityDef], List[TriggerSource[F]], FlowPlugin.Installed[F], Option[ClassLoader])] =
     for {
@@ -321,7 +322,7 @@ object PluginLoader {
         ServiceLoader.load(classOf[FlowPlugin], loader).stream().toScala(List).filter(_.`type`().getClassLoader eq loader).map(_.get())
       })
       _ <- Resource.eval(F.raiseError[Unit](Problem(s"no ${classOf[FlowPlugin].getName} in META-INF/services")).whenA(plugins.isEmpty))
-      installed <- plugins.traverse(_.install[F](context))
+      installed <- plugins.traverse(_.install[F](container))
     } yield (
       installed.flatMap(_.nodes),
       plugins.flatMap(_.connectionKinds),

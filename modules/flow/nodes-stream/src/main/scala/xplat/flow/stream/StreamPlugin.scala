@@ -1,5 +1,8 @@
 package xplat.flow.stream
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import cats.effect.kernel.{Async, Resource}
 import xplat.flow.plugin.FlowPlugin
 import xplat.flow.queue.{ConsumerFactory, PublisherFactory, PublisherPool}
@@ -14,27 +17,27 @@ import xplat.flow.queue.{ConsumerFactory, PublisherFactory, PublisherPool}
   *   kinds of stream node made elsewhere that segments can contain too (`stream.script`).
   */
 final class StreamPlugin(extra: StreamPlugin.Extra = StreamPlugin.Extra.none, settings: SegmentNode.Settings = SegmentNode.Settings(), files: Option[java.nio.file.Path] = None) extends FlowPlugin {
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
     Resource.pure(
       FlowPlugin.Installed(
         StreamNodes.nodes[F](
-          context.connections,
+          services.connections,
           ConsumerFactory.connectors[F],
-          PublisherPool.on[F](context.clients, PublisherFactory.connectors[F]),
-          context.metrics,
-          context.runner,
+          PublisherPool.on[F](services.clients, PublisherFactory.connectors[F]),
+          services.metrics,
+          services.runner,
           settings,
-          extra[F](context),
-          Some(context.traces),
-          Some(context.state),
+          extra[F](services),
+          Some(services.traces),
+          Some(services.state),
           files
         ),
         // The dead letters of the segments, and publishing them again to the queue they came from: routes of the API.
-        services = context.services.toList.map { _ =>
+        services = List(services).map { _ =>
           import xplat.di.Key.declare
           xplat.flow.http.HttpEndpoints.Routes[F]
             .dependsOn(xplat.flow.engine.EngineKeys.Engine[F])
-            .pure[F](e => DeadLetterRoutes[F](e, context.connections, PublisherPool.on[F](context.clients, PublisherFactory.connectors[F])))
+            .pure[F](e => DeadLetterRoutes[F](e, services.connections, PublisherPool.on[F](services.clients, PublisherFactory.connectors[F])))
         }
       )
     )
@@ -45,17 +48,17 @@ object StreamPlugin {
 
   /** Kinds of stream node for any effect, made with what the server gives plugins (connections, clients...). */
   trait Extra {
-    def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]]
+    def apply[F[_]: Async](services: Container[F]): List[StreamNodeType[F]]
   }
 
   object Extra {
     val none: Extra = new Extra {
-      def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = Nil
+      def apply[F[_]: Async](services: Container[F]): List[StreamNodeType[F]] = Nil
     }
 
     /** The kinds of all of them. */
     def all(extras: Extra*): Extra = new Extra {
-      def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = extras.toList.flatMap(_.apply[F](context))
+      def apply[F[_]: Async](services: Container[F]): List[StreamNodeType[F]] = extras.toList.flatMap(_.apply[F](services))
     }
   }
 }

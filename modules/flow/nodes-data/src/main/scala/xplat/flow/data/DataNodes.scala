@@ -1,5 +1,7 @@
 package xplat.flow.data
 
+import xplat.di.Container
+
 import cats.effect.Async
 import xplat.flow.model.NodeCatalog
 import xplat.flow.nodes.{Connections, NodeType}
@@ -26,6 +28,6 @@ object DataNodes {
 
   /** The CSV operators, for the plugin `stream`. */
   val streamExtra: StreamPlugin.Extra = new StreamPlugin.Extra {
-    def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = List(new CsvParseOp[F], new CsvFormatOp[F])
+    def apply[F[_]: Async](services: Container[F]): List[StreamNodeType[F]] = List(new CsvParseOp[F], new CsvFormatOp[F])
   }
 }

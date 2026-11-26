@@ -1,5 +1,8 @@
 package xplat.flow.db
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import xplat.flow.nodes.ConnectionKind
 import cats.effect.{Async, Resource}
 import xplat.flow.model.NodeCatalog
@@ -29,7 +32,7 @@ object DbNodes {
 
   /** The stream source of these nodes (DbSource), for the plugin `stream`, on the clients of the server. */
   val streamExtra: StreamPlugin.Extra = new StreamPlugin.Extra {
-    def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = List(new DbSource[F](context.connections, DbPool.on[F](context.clients)))
+    def apply[F[_]: Async](services: Container[F]): List[StreamNodeType[F]] = List(new DbSource[F](services.connections, DbPool.on[F](services.clients)))
   }
 
   def resource[F[_]](connections: Connections[F])(implicit A: Async[F]): Resource[F, List[NodeType[F]]] =

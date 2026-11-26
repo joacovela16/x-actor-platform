@@ -1,5 +1,7 @@
 package xplat.flow.plugin
 
+import xplat.di.Container
+
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
@@ -57,14 +59,16 @@ class PluginLoaderTest extends AnyFreeSpec with Matchers {
   )(f: PluginLoader.Loaded[IO] => A): A = {
     val root = Files.createTempDirectory("flow-plugins")
     setup(root)
-    val context = FlowPlugin.Context.basic[IO](connections, null.asInstanceOf[ClientPool[IO]])
-    PluginLoader.load[IO](PluginLoader.Settings(root, strict), context, builtIn, line => IO(System.err.println(line)), builtins).use(l => IO(f(l))).unsafeRunSync()
+    FlowServices.basic[IO](connections, null.asInstanceOf[ClientPool[IO]])
+      .flatMap(c => PluginLoader.load[IO](PluginLoader.Settings(root, strict), c, builtIn, line => IO(System.err.println(line)), builtins))
+      .use(l => IO(f(l)))
+      .unsafeRunSync()
   }
 
   /** A plugin of the server with nodes of the given kinds and kinds of connection, that counts how many times it was released. */
   private final class Fake(kinds: List[String], conns: List[String] = Nil, released: java.util.concurrent.atomic.AtomicInteger = new java.util.concurrent.atomic.AtomicInteger)
       extends FlowPlugin {
-    override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+    override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
       Resource.make(Async[F].pure(FlowPlugin.Installed(kinds.map(node[F]))))(_ => Async[F].map(Async[F].delay(released.incrementAndGet()))(_ => ()))
     override def connectionKinds: List[ConnectionKind] = conns.map(k => ConnectionKind(k, k, xplat.flow.model.ConfigSchema(Nil)))
   }
@@ -173,8 +177,10 @@ class PluginLoaderTest extends AnyFreeSpec with Matchers {
   }
 
   "no plugins directory: nothing to load" in {
-    val context = FlowPlugin.Context.basic[IO](Connections.none[IO](IO.pure), null.asInstanceOf[ClientPool[IO]])
-    val loaded = PluginLoader.load[IO](PluginLoader.Settings(Paths.get("/does/not/exist")), context, Set.empty, _ => IO.unit).use(IO.pure).unsafeRunSync()
+    val loaded = FlowServices.basic[IO](Connections.none[IO](IO.pure), null.asInstanceOf[ClientPool[IO]])
+      .flatMap(c => PluginLoader.load[IO](PluginLoader.Settings(Paths.get("/does/not/exist")), c, Set.empty, _ => IO.unit))
+      .use(IO.pure(_))
+      .unsafeRunSync()
     loaded.nodes shouldBe Nil
     loaded.statuses shouldBe Nil
   }

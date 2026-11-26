@@ -1,5 +1,7 @@
 package xplat.flow.example
 
+import xplat.di.Container
+
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import io.circe.Json
@@ -12,7 +14,7 @@ import xplat.flow.plugin.{FlowPlugin, JavaFlowPlugin}
   */
 final class ExamplePlugin extends FlowPlugin {
 
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
     Resource.pure(FlowPlugin.Installed(List(new ExamplePlugin.Greet[F], ExamplePlugin.shout[F])))
 
   override def connectionKinds: List[ConnectionKind] =

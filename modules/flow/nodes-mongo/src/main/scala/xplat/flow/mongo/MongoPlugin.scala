@@ -1,5 +1,8 @@
 package xplat.flow.mongo
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import xplat.di.Key
 import xplat.flow.mongo.api.{MongoKeys, MongoPool}
 import cats.effect.kernel.{Async, Resource}
@@ -15,12 +18,12 @@ import xplat.flow.plugin.FlowPlugin
   * (closed with the plugin), published in the global container under [[MongoKeys.Pool]] (module `flow-nodes-mongo-api`).
   */
 final class MongoPlugin extends FlowPlugin {
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] = {
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] = {
     // The plugin owns its pool: its clients are opened on use and closed when the plugin is released. It is published for the
     // plugins that require `mongo` (see MongoKeys); its nodes and the stream source use the same one.
     MongoPools.make[F].map { pool =>
       FlowPlugin.Installed(
-        MongoNodes.nodes[F](context.connections, pool),
+        MongoNodes.nodes[F](services.connections, pool),
         triggers = List(MongoPlugin.changes[F]),
         services = List(Key.declare(MongoKeys.Pool[F]).pure[F](pool))
       )

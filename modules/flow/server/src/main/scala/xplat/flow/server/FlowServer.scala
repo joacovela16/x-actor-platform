@@ -79,7 +79,7 @@ object FlowServer {
       services <- Container[F]
       plugins <- PluginLoader.load[F](
         PluginLoader.Settings(config.pluginsDirectory, config.pluginsStrict),
-        FlowPlugin.Context.of[F](services),
+        services,
         ConnectionKind.defaults.map(_.kind).toSet,
         line => Console[F].errorln(line),
         corePlugins(config, entities) ++ builtins(config)

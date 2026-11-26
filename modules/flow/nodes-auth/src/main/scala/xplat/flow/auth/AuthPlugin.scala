@@ -1,5 +1,8 @@
 package xplat.flow.auth
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import cats.effect.kernel.{Async, Resource}
 import xplat.flow.model.{ConfigSchema, DataType}
 import xplat.flow.nodes.ConnectionKind
@@ -8,8 +11,8 @@ import xplat.flow.plugin.FlowPlugin
 /** The built-in plugin `auth`: `auth.pac4j`, which authenticates a request with pac4j, and the connections it uses (`auth.jwt`). */
 final class AuthPlugin extends FlowPlugin {
 
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
-    Resource.eval(JwtVerifier.Cache.make[F]()).map(cache => FlowPlugin.Installed(List(new Pac4jNode[F](context.connections, cache))))
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
+    Resource.eval(JwtVerifier.Cache.make[F]()).map(cache => FlowPlugin.Installed(List(new Pac4jNode[F](services.connections, cache))))
 
   override def connectionKinds: List[ConnectionKind] = List(AuthPlugin.Jwt)
 }

@@ -1,5 +1,7 @@
 package xplat.flow.server.core
 
+import xplat.di.Container
+
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import xplat.di.Key.declare
@@ -15,7 +17,7 @@ final class ConnectionsPlugin extends FlowPlugin {
 
   override def requires: List[String] = List(PersistencePlugin.Name)
 
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
     Resource.pure(
       FlowPlugin.Installed[F](
         Nil,

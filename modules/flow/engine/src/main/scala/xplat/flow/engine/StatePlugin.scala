@@ -1,5 +1,7 @@
 package xplat.flow.engine
 
+import xplat.di.Container
+
 import cats.effect.kernel.{Async, Resource}
 import cats.syntax.all._
 import xplat.di.{Key, Service}
@@ -11,7 +13,7 @@ import xplat.flow.plugin.FlowPlugin
   * locks are in memory, in this process.
   */
 final class StatePlugin(val name: String) extends FlowPlugin {
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
     Resource.eval((KvStore.memory[F], Locks.memory[F]).tupled).map { case (kv, locks) =>
       val nodes = StateDescriptors.all.filter(_.kind.startsWith(s"$name.")).map(new StateNode[F](_, kv, locks))
       val services: List[Service[F]] = name match {

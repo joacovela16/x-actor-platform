@@ -26,31 +26,30 @@ class PluginServicesTest extends AnyFreeSpec with Matchers {
 
   /** Publishes a greeting, and something for each run. */
   private object A extends FlowPlugin {
-    override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+    override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
       Resource.pure(FlowPlugin.Installed(Nil, services = List(Key.declare(Greeting).pure[F]("hola")), perRun = List(Key.declare(PerRun).pure[F]("run"))))
   }
 
   /** Uses the greeting of A: reads it when it is installed, and publishes a service built on it. */
   private final class B(seen: java.util.concurrent.atomic.AtomicReference[String], requiresA: Boolean = true) extends FlowPlugin {
     override def requires: List[String] = if (requiresA) List("a") else Nil
-    override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
-      Resource.eval(context.services.get.has(Greeting)).flatMap { has =>
-        val read: F[Unit] = if (has) Async[F].flatMap(context.services.get.get(Greeting))(g => Async[F].delay(seen.set(g))) else Async[F].unit
+    override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
+      Resource.eval(services.has(Greeting)).flatMap { has =>
+        val read: F[Unit] = if (has) Async[F].flatMap(services.get(Greeting))(g => Async[F].delay(seen.set(g))) else Async[F].unit
         Resource.eval(read).map(_ => FlowPlugin.Installed(Nil, services = List(Key.declare(Shout).dependsOn(Greeting).pure[F]((g: String) => g.toUpperCase))))
       }
   }
 
   /** Publishes a service that needs a key nobody publishes. */
   private object Broken extends FlowPlugin {
-    override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+    override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
       Resource.pure(FlowPlugin.Installed(Nil, services = List(Key.declare(Shout).dependsOn(Nobody).pure[F](identity))))
   }
 
   private def load[A](builtins: List[PluginLoader.Builtin])(f: (PluginLoader.Loaded[IO], Container[IO]) => IO[A]): A =
-    Container[IO]
+    FlowServices.basic[IO](Connections.none[IO](IO.pure), null.asInstanceOf[ClientPool[IO]])
       .flatMap { services =>
-        val context = FlowPlugin.Context.basic[IO](Connections.none[IO](IO.pure), null.asInstanceOf[ClientPool[IO]]).copy(services = Some(services))
-        PluginLoader.load[IO](PluginLoader.Settings(Paths.get("/does/not/exist")), context, Set.empty, _ => IO.unit, builtins).evalMap(f(_, services))
+        PluginLoader.load[IO](PluginLoader.Settings(Paths.get("/does/not/exist")), services, Set.empty, _ => IO.unit, builtins).evalMap(f(_, services))
       }
       .use(IO.pure)
       .unsafeRunSync()
@@ -79,8 +78,7 @@ class PluginServicesTest extends AnyFreeSpec with Matchers {
   "what a plugin publishes is removed when the plugins are released" in {
     Container[IO]
       .use { services =>
-        val context = FlowPlugin.Context.basic[IO](Connections.none[IO](IO.pure), null.asInstanceOf[ClientPool[IO]]).copy(services = Some(services))
-        PluginLoader.load[IO](PluginLoader.Settings(Paths.get("/does/not/exist")), context, Set.empty, _ => IO.unit, List(PluginLoader.Builtin("a", A))).use(_ => services.has(Greeting)).flatMap { during =>
+        PluginLoader.load[IO](PluginLoader.Settings(Paths.get("/does/not/exist")), services, Set.empty, _ => IO.unit, List(PluginLoader.Builtin("a", A))).use(_ => services.has(Greeting)).flatMap { during =>
           services.has(Greeting).map(after => (during, after))
         }
       }
@@ -112,7 +110,7 @@ class PluginServicesTest extends AnyFreeSpec with Matchers {
   "a plugin is installed after those it requires, wherever it is in the list, and its start runs once all are installed" in {
     val order = new java.util.concurrent.ConcurrentLinkedQueue[String]()
     final class Recording(name: String, override val requires: List[String] = Nil) extends FlowPlugin {
-      override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+      override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
         Resource.eval(Async[F].delay(order.add(s"install $name"))).as(FlowPlugin.Installed[F](Nil, start = Some(Resource.eval(Async[F].delay(order.add(s"start $name")).void))))
     }
     load(List(PluginLoader.Builtin("ext", new Recording("ext", List("core"))), PluginLoader.Builtin("core", new Recording("core")))) {

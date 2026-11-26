@@ -1,5 +1,7 @@
 package xplat.flow.script
 
+import xplat.di.Container
+
 import cats.effect.Async
 import xplat.flow.model.NodeCatalog
 import xplat.flow.nodes.NodeType
@@ -26,6 +28,6 @@ object ScriptNodes {
 
   /** `stream.script`, for the plugin `stream`. */
   val streamExtra: StreamPlugin.Extra = new StreamPlugin.Extra {
-    def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = streamNodes[F]()
+    def apply[F[_]: Async](services: Container[F]): List[StreamNodeType[F]] = streamNodes[F]()
   }
 }

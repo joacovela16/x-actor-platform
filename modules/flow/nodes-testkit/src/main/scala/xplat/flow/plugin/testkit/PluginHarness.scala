@@ -5,7 +5,7 @@ import cats.effect.{IO, Resource}
 import io.circe.Json
 import xplat.flow.model.{NodeInput, NodeOutput}
 import xplat.flow.nodes.{ClientPool, Connections, NodeType}
-import xplat.flow.plugin.{FlowPlugin, PluginLoader, PluginManifest, PluginStatus}
+import xplat.flow.plugin.{FlowPlugin, FlowServices, PluginLoader, PluginManifest, PluginStatus}
 
 import java.nio.file.{Files, Path, StandardCopyOption}
 import scala.jdk.StreamConverters._
@@ -65,8 +65,9 @@ object PluginHarness {
   def jvm(jar: Path, manifest: Path): Resource[IO, PluginHarness] = jvm(jar, Files.readString(manifest), connections())
 
   private def load(root: Path, connections: Connections[IO]): Resource[IO, PluginHarness] =
-    PluginLoader
-      .load[IO](PluginLoader.Settings(root, strict = true), FlowPlugin.Context.basic[IO](connections, null.asInstanceOf[ClientPool[IO]]), Set("secret", "http"), line => IO(System.err.println(line)))
+    FlowServices
+      .basic[IO](connections, null.asInstanceOf[ClientPool[IO]])
+      .flatMap(c => PluginLoader.load[IO](PluginLoader.Settings(root, strict = true), c, Set("secret", "http"), line => IO(System.err.println(line))))
       .evalMap { l =>
         l.statuses.flatMap(_.manifest).headOption match {
           case Some(m) => IO.pure(new PluginHarness(l, m))

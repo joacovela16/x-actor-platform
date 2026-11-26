@@ -1,5 +1,8 @@
 package xplat.flow.mongo
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import xplat.flow.mongo.api.MongoPool
 import xplat.flow.nodes.ConnectionKind
 import cats.effect.{Async, Resource}
@@ -29,9 +32,9 @@ object MongoNodes {
   /** The stream source of these nodes (MongoSource), for the plugin `stream`: it uses the pool of the plugin `mongo`
     * (or the clients of the server, without a global container). */
   val streamExtra: StreamPlugin.Extra = new StreamPlugin.Extra {
-    def apply[F[_]: Async](context: FlowPlugin.Context[F]): List[StreamNodeType[F]] = {
-      val pool = context.services.fold(MongoPools.on[F](context.clients))(MongoPools.published[F](_))
-      List(new MongoSource[F](context.connections, pool))
+    def apply[F[_]: Async](services: Container[F]): List[StreamNodeType[F]] = {
+      val pool = Some(services).fold(MongoPools.on[F](services.clients))(MongoPools.published[F](_))
+      List(new MongoSource[F](services.connections, pool))
     }
   }
 

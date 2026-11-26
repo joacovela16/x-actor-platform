@@ -1,5 +1,8 @@
 package xplat.flow.ai
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import cats.effect.kernel.{Async, Resource}
 import xplat.flow.nodes.ConnectionKind
 import xplat.flow.plugin.FlowPlugin
@@ -11,8 +14,8 @@ import xplat.flow.plugin.FlowPlugin
   *   whether the answers of the services are recorded to files or played back from them.
   */
 final class AiPlugin(cassettes: Cassettes.Mode = Cassettes.Mode.Off) extends FlowPlugin {
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
-    AiNodes.resource[F](context.connections, cassettes).map(FlowPlugin.Installed(_))
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
+    AiNodes.resource[F](services.connections, cassettes).map(FlowPlugin.Installed(_))
 
   override def connectionKinds: List[ConnectionKind] = AiNodes.connectionKinds
 }

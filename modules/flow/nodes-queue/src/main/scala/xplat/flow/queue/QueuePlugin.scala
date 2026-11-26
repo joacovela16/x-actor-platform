@@ -1,5 +1,8 @@
 package xplat.flow.queue
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import cats.effect.kernel.{Async, Resource}
 import xplat.flow.nodes.ConnectionKind
 import xplat.flow.plugin.FlowPlugin
@@ -8,10 +11,10 @@ import xplat.flow.plugin.FlowPlugin
   * them (a consumer per trigger, see [[QueueTriggers]]). Its publishers are a service of its own, on the clients of the server.
   */
 final class QueuePlugin extends FlowPlugin {
-  override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+  override def install[F[_]: Async](services: Container[F]): Resource[F, FlowPlugin.Installed[F]] =
     Resource.pure(
       FlowPlugin.Installed(
-        List(new PublishNode[F](context.connections, PublisherPool.on[F](context.clients, PublisherFactory.connectors[F]), Some(context.traces))),
+        List(new PublishNode[F](services.connections, PublisherPool.on[F](services.clients, PublisherFactory.connectors[F]), Some(services.traces))),
         triggers = List(QueueTriggers.source[F](ConsumerFactory.connectors[F], QueuePlugin.brokers))
       )
     )

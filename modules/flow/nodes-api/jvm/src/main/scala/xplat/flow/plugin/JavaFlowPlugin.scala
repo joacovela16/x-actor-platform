@@ -1,5 +1,8 @@
 package xplat.flow.plugin
 
+import xplat.di.Container
+import xplat.flow.plugin.FlowServices._
+
 import cats.effect.kernel.{Async, Resource}
 import cats.effect.std.Dispatcher
 import cats.syntax.all._
@@ -17,7 +20,7 @@ import scala.jdk.OptionConverters._
   *
   * {{{
   * public final class IpaPlugin extends JavaFlowPlugin {
-  *   public List<JavaFlowPlugin.Node> javaNodes(JavaFlowPlugin.Context context) { return List.of(new Lookup(context)); }
+  *   public List<JavaFlowPlugin.Node> javaNodes(JavaFlowPlugin.Context context) { return List.of(new Lookup(services)); }
   * }
   * }}}
   */
@@ -29,11 +32,11 @@ abstract class JavaFlowPlugin extends FlowPlugin {
 
   final override def connectionKinds: List[ConnectionKind] = javaConnectionKinds().asScala.toList
 
-  final override def nodes[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, List[NodeType[F]]] =
+  final override def nodes[F[_]: Async](services: Container[F]): Resource[F, List[NodeType[F]]] =
     Dispatcher.parallel[F](await = true).evalMap { dispatcher =>
       val javaContext = new JavaFlowPlugin.Context {
         def connection(name: String): CompletableFuture[Optional[Connections.Resolved]] =
-          dispatcher.unsafeToCompletableFuture(context.connections.resolve(name).map(_.toJava))
+          dispatcher.unsafeToCompletableFuture(services.connections.resolve(name).map(_.toJava))
       }
       Async[F].delay(javaNodes(javaContext).asScala.toList.map(JavaFlowPlugin.adapt[F]))
     }
