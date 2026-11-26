@@ -349,9 +349,11 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
     if (!doc) return false;
     setSaving(true);
     try {
+      const sent = JSON.stringify(doc);
       const res = await api.saveDraft(doc);
       const merged: FlowDef = { ...res.flow, layout: res.flow.layout ?? doc.layout };
-      setDoc(merged);
+      // Si se editó mientras se guardaba (autoguardado), se conservan esas ediciones: siguen sin guardar.
+      setDoc((cur) => (cur && JSON.stringify(cur) !== sent ? cur : merged));
       setSaved(JSON.stringify(merged));
       setHasDraft(true);
       setErrors(res.errors);
@@ -367,6 +369,21 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
   const save = async () => {
     if (await saveDraft()) toast('Borrador guardado', 'ok');
   };
+
+  // Autoguardado: guarda el borrador poco después de dejar de editar. La preferencia vive en localStorage.
+  const [autoSave, setAutoSave] = useState(() => localStorage.getItem('flow.autosave') === '1');
+  const toggleAutoSave = () =>
+    setAutoSave((v) => {
+      localStorage.setItem('flow.autosave', v ? '0' : '1');
+      return !v;
+    });
+  const saveDraftRef = useRef(saveDraft);
+  saveDraftRef.current = saveDraft;
+  useEffect(() => {
+    if (!autoSave || !dirty || saving) return;
+    const t = setTimeout(() => void saveDraftRef.current(), 1500);
+    return () => clearTimeout(t);
+  }, [autoSave, dirty, saving, doc]);
 
   /** Publica: guarda el borrador (si hay cambios), lo valida en el servidor y lo convierte en una revisión nueva. */
   const publish = async () => {
@@ -554,6 +571,10 @@ export function FlowEditor({ flowId, rev }: { flowId: string; rev?: number }) {
               <Button variant="ghost" type="button" onClick={redo} disabled={!history.current.canRedo} title="Rehacer (Ctrl+Shift+Z)" aria-label="Rehacer">
                 <Redo2 />
               </Button>
+              <label className="label cursor-pointer gap-1 text-xs" title="Guarda el borrador automáticamente al dejar de editar">
+                <input type="checkbox" className="toggle toggle-xs" checked={autoSave} onChange={toggleAutoSave} />
+                autoguardado
+              </label>
               <Button variant="outline" type="button" onClick={save} disabled={saving || !dirty} title="Guarda sin validar; no cambia lo que corre">
                 Guardar borrador
               </Button>
