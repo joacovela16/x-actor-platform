@@ -6,7 +6,7 @@ import xplat.flow.queue.{ConsumerFactory, PublisherFactory, PublisherPool}
 
 /** The built-in plugin `stream`: `stream.segment` and the nodes that can be in a segment. It reads and publishes to the brokers
   * with publishers of its own (on the clients of the server), runs flows with the runner of the context and reports how segments
-  * go to its metrics.
+  * go to its metrics. Its dead letters are served by routes it installs in the container.
   *
   * @param files
   *   the directory under which `stream.sink.file` writes; none, it fails.
@@ -28,7 +28,14 @@ final class StreamPlugin(extra: StreamPlugin.Extra = StreamPlugin.Extra.none, se
           Some(context.traces),
           Some(context.state),
           files
-        )
+        ),
+        // The dead letters of the segments, and publishing them again to the queue they came from: routes of the API.
+        services = context.services.toList.map { _ =>
+          import xplat.di.Key.declare
+          xplat.flow.http.HttpEndpoints.Routes[F]
+            .dependsOn(xplat.flow.engine.EngineKeys.Engine[F])
+            .pure[F](e => DeadLetterRoutes[F](e, context.connections, PublisherPool.on[F](context.clients, PublisherFactory.connectors[F])))
+        }
       )
     )
 }

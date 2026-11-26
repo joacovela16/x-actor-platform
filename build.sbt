@@ -341,9 +341,18 @@ lazy val flowEngine = (project in file("./modules/flow/engine"))
     )
   )
 
+/** What a plugin needs to serve HTTP from the server's container: the keys of the routes and of the endpoints of the hooks. */
+lazy val flowHttpApi = (project in file("./modules/flow/http-api"))
+  .dependsOn(di.jvm, flowModel.jvm)
+  .settings(
+    name := "xplat-flow-http-api",
+    commonsSettings,
+    libraryDependencies ++= Seq(Dependencies.Compile.http4sDsl, Dependencies.Compile.http4sCirce)
+  )
+
 /** The routes of the flow module: API, hooks of the triggers and the static files of the UI. Written over any `F`. */
 lazy val flowHttp = (project in file("./modules/flow/http"))
-  .dependsOn(flowEngine)
+  .dependsOn(flowEngine, flowHttpApi)
   .settings(
     name := "xplat-flow-http",
     commonsSettings,
@@ -729,6 +738,7 @@ lazy val root = (project in file("."))
     flowNodesCore.jvm,
     flowNodesCore.js,
     flowEngine,
+    flowHttpApi,
     flowHttp,
     flowNodesQueue,
     flowNodesStream,

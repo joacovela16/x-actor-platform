@@ -2,6 +2,8 @@ package xplat.flow.http
 
 import xplat.flow.nodes.ConnectionKind
 import cats.effect.IO
+import cats.syntax.semigroupk._
+import org.http4s.HttpRoutes
 import cats.effect.testing.scalatest.AsyncIOSpec
 import io.circe.Json
 import io.circe.parser.parse
@@ -35,7 +37,13 @@ abstract class HttpSpec extends AsyncFreeSpec with AsyncIOSpec with Matchers {
       entities: Option[EntityStore[IO]] = None,
       hooksPrefix: String = HookRoutes.DefaultPrefix
   ) {
-    private val routes = FlowHttp.routes[IO](engine, triggers, connections, secrets, deployments, drafts, entities = entities, hooksPrefix = hooksPrefix).orNotFound
+    // The groups that the `api` core plugin installs in the server's container, here put together without one.
+    private val routes = ErrorHandler[IO](
+      FlowRoutes[IO](engine, deployments, drafts) <+> AdminRoutes[IO](engine, triggers, connections, None, io.circe.Json.arr()) <+>
+        entities.fold(HttpRoutes.empty[IO])(EntityRoutes[IO](engine, _)) <+>
+        BundleRoutes[IO](new Bundle.Service[IO](engine, triggers, connections, deployments, drafts, entities)) <+>
+        ServerRoutes[IO](hooksPrefix) <+> HookRoutes[IO](engine, triggers, secrets, None, hooksPrefix, Some(deployments)) <+> StaticRoutes[IO]()
+    ).orNotFound
 
     /** The same app with the hooks under another prefix. */
     def withHooksPrefix(prefix: String): App = new App(engine, triggers, connections, secrets, deployments, drafts, entities, prefix)

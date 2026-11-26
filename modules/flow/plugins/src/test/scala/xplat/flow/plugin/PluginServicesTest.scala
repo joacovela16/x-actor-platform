@@ -3,6 +3,7 @@ package xplat.flow.plugin
 import cats.effect.IO
 import cats.effect.kernel.{Async, Resource}
 import cats.effect.unsafe.implicits.global
+import cats.syntax.all._
 import org.scalatest.freespec.AnyFreeSpec
 import org.scalatest.matchers.should.Matchers
 import xplat.di.{Container, Key, Service}
@@ -64,9 +65,9 @@ class PluginServicesTest extends AnyFreeSpec with Matchers {
     perRun shouldBe List("a.per-run")
   }
 
-  "a plugin of the server whose required plugins are not installed before it stops the start" in {
+  "a plugin of the server whose required plugins are not there stops the start" in {
     val seen = new java.util.concurrent.atomic.AtomicReference[String]("")
-    val e = the[Exception] thrownBy load(List(PluginLoader.Builtin("b", new B(seen)), PluginLoader.Builtin("a", A)))((_, _) => IO.unit)
+    val e = the[Exception] thrownBy load(List(PluginLoader.Builtin("b", new B(seen))))((_, _) => IO.unit)
     e.getMessage should include("requires a")
   }
 
@@ -106,5 +107,17 @@ class PluginServicesTest extends AnyFreeSpec with Matchers {
     (other.loadClass(name) eq fromA) shouldBe false
     List(a, alone, sharing, other).foreach(_.close())
     succeed
+  }
+
+  "a plugin is installed after those it requires, wherever it is in the list, and its start runs once all are installed" in {
+    val order = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+    final class Recording(name: String, override val requires: List[String] = Nil) extends FlowPlugin {
+      override def install[F[_]: Async](context: FlowPlugin.Context[F]): Resource[F, FlowPlugin.Installed[F]] =
+        Resource.eval(Async[F].delay(order.add(s"install $name"))).as(FlowPlugin.Installed[F](Nil, start = Some(Resource.eval(Async[F].delay(order.add(s"start $name")).void))))
+    }
+    load(List(PluginLoader.Builtin("ext", new Recording("ext", List("core"))), PluginLoader.Builtin("core", new Recording("core")))) {
+      (loaded, _) => loaded.start.use_
+    }
+    order.toArray.toList shouldBe List("install core", "install ext", "start core", "start ext")
   }
 }

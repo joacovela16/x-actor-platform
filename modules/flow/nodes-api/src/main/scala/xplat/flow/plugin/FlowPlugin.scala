@@ -54,12 +54,13 @@ trait FlowPlugin {
     * be edited in the server; two plugins that bring an entity with the same name cannot both be loaded.
     */
   def entities: List[EntityDef] = Nil
+
 }
 
 object FlowPlugin {
 
   /** The version of this API. A server loads the plugins built for its major version. */
-  val ApiVersion: String = "1.3.0"
+  val ApiVersion: String = "1.4.0"
 
   /** What a plugin installed.
     *
@@ -69,12 +70,16 @@ object FlowPlugin {
     *   what it publishes in the global container of services, for its nodes and for the plugins that require it.
     * @param perRun
     *   what it publishes in the container of each run of a flow, made again for each run.
+    * @param start
+    *   what it runs once every plugin is installed, for as long as the server runs (a clock, a consumer); in the order of the
+    *   plugins. Its services are built when asked for, so what it gets here sees what every plugin published.
     */
   final case class Installed[F[_]](
       nodes: List[NodeType[F]],
       triggers: List[TriggerSource[F]] = Nil,
       services: List[Service[F]] = Nil,
-      perRun: List[Service[F]] = Nil
+      perRun: List[Service[F]] = Nil,
+      start: Option[Resource[F, Unit]] = None
   )
 
   /** What the server lends to the nodes of a plugin.
@@ -109,6 +114,38 @@ object FlowPlugin {
   )
 
   object Context {
+
+    /** The context that the services of `services` make: each part is looked up when it is used (under [[FlowKeys]]), so a
+      * plugin installed before the one that publishes it gets it too, as long as it only uses it once the server runs.
+      */
+    def of[F[_]](services: Container[F])(implicit F: cats.effect.kernel.Sync[F]): Context[F] = {
+      import cats.syntax.flatMap._
+      def get[T](k: xplat.di.Key.Single[T]): F[T] = services.get(k)
+      Context(
+        connections = (name: String) => get(FlowKeys.Connections[F]).flatMap(_.resolve(name)),
+        clients = new ClientPool[F] {
+          def use[C, A](kind: ClientPool.Kind[F, C], connection: Connections.Resolved, extra: String)(f: C => F[A]): F[A] =
+            get(FlowKeys.Clients[F]).flatMap(_.use(kind, connection, extra)(f))
+          def retire(connection: String): F[Unit] = get(FlowKeys.Clients[F]).flatMap(_.retire(connection))
+          override def close(connection: String): F[Unit] = get(FlowKeys.Clients[F]).flatMap(_.close(connection))
+          def clients: F[List[ClientPool.Client]] = get(FlowKeys.Clients[F]).flatMap(_.clients)
+        },
+        runner = FlowRunner.later(get(FlowKeys.Runner[F])),
+        metrics = new SegmentMetrics[F] {
+          def report(instanceId: String, nodeId: String, snapshot: io.circe.Json): F[Unit] = get(FlowKeys.Metrics[F]).flatMap(_.report(instanceId, nodeId, snapshot))
+          def snapshot(instanceId: String): F[Map[String, io.circe.Json]] = get(FlowKeys.Metrics[F]).flatMap(_.snapshot(instanceId))
+          def clear(instanceId: String, nodeId: String): F[Unit] = get(FlowKeys.Metrics[F]).flatMap(_.clear(instanceId, nodeId))
+        },
+        entities = get(FlowKeys.Entities[F]).flatten,
+        traces = (instanceId: String, nodeId: String) => get(FlowKeys.Traces[F]).flatMap(_.traceparent(instanceId, nodeId)),
+        state = new StateStore[F] {
+          def get(key: String): F[Option[io.circe.Json]] = services.get(FlowKeys.State[F]).flatMap(_.get(key))
+          def put(key: String, value: io.circe.Json): F[Unit] = services.get(FlowKeys.State[F]).flatMap(_.put(key, value))
+          def delete(key: String): F[Unit] = services.get(FlowKeys.State[F]).flatMap(_.delete(key))
+        },
+        services = Some(services)
+      )
+    }
 
     /** A context with only connections and clients: no flows to run, metrics that go nowhere, no entities. For tests and tools. */
     def basic[F[_]: Applicative](connections: Connections[F], clients: ClientPool[F]): Context[F] =

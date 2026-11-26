@@ -66,8 +66,18 @@ object HookRoutes {
       tracing: Option[FlowTracing[F]] = None,
       prefix: String = DefaultPrefix,
       deployments: Option[Deployments[F]] = None
-  ): HttpRoutes[F] = {
-    val prefixSegments = HookPath.split(prefix)
+  ): HttpRoutes[F] = HttpEndpoints.routes(prefix, Async[F].pure(endpoints(engine, triggers, secrets, tracing, deployments)))
+
+  /** The sources of endpoints of the hooks: the HTTP triggers and, with `deployments`, the `core.http-in` nodes of the ephemeral
+    * flows that are enabled (see [[EphemeralEndpoints]]). The server installs them in its container (see [[HttpEndpoints]]).
+    */
+  def endpoints[F[_]: Async](
+      engine: FlowEngine[F],
+      triggers: TriggerRegistry[F],
+      secrets: SecretStore[F],
+      tracing: Option[FlowTracing[F]] = None,
+      deployments: Option[Deployments[F]] = None
+  ): List[HttpEndpoints[F]] = {
     val dsl = Http4sDsl[F]
     import dsl._
 
@@ -177,30 +187,26 @@ object HookRoutes {
       }
     }
 
-    HttpRoutes.of[F] {
-      case req if req.pathInfo.segments.map(_.decoded()).startsWith(prefixSegments) =>
-        val path = req.pathInfo.segments.drop(prefixSegments.length).map(_.decoded()).mkString("/")
-        val endpoints = deployments.fold(Async[F].pure(Option.empty[(EphemeralEndpoints.Endpoint, Map[String, String])]))(d => EphemeralEndpoints.route(engine.store, d)(req.method.name, path))
-        (triggers.route(req.method.name, path), endpoints).tupled.flatMap { case (trigger, endpoint) =>
-          // Both may serve it: the most specific path wins, and a trigger when they are as specific.
-          val ephemeralFirst = (trigger, endpoint) match {
-            case (Some((t, _)), Some((e, _))) => t.template.exists(tt => Ordering.Implicits.seqOrdering[List, Int].lt(e.path.specificity, tt.specificity))
-            case (None, Some(_))              => true
-            case _                            => false
-          }
-          (trigger, endpoint) match {
-            case (_, Some((e, params))) if ephemeralFirst =>
-              serveEphemeral(e, params, req, path)
-            case (Some((trigger, params)), _) =>
-              req.body.compile.to(Array).flatMap { body =>
-                HookAuth.check[F](trigger.auth, name => req.headers.get(CIString(name)).map(_.head.value), body, secrets).flatMap {
-                  case false => problem(Status.Unauthorized, "unauthorized", "the request does not carry valid credentials")
-                  case true  => serve(trigger, params, req, path, body)
-                }
+    val triggerEndpoints: HttpEndpoints[F] = (method: String, path: List[String]) =>
+      triggers.route(method, path.mkString("/")).map(_.map { case (trigger, params) =>
+        HttpEndpoints.Match[F](
+          trigger.template.fold(List.fill(path.size)(0))(_.specificity),
+          HttpEndpoints.Priority.Trigger,
+          req =>
+            req.body.compile.to(Array).flatMap { body =>
+              HookAuth.check[F](trigger.auth, name => req.headers.get(CIString(name)).map(_.head.value), body, secrets).flatMap {
+                case false => problem(Status.Unauthorized, "unauthorized", "the request does not carry valid credentials")
+                case true  => serve(trigger, params, req, path.mkString("/"), body)
               }
-            case _ => problem(Status.NotFound, "not-found", s"nothing serves ${req.method.name} /${prefixSegments.mkString("/")}/$path")
-          }
-        }
-    }
+            }
+        )
+      })
+
+    def ephemeralEndpoints(d: Deployments[F]): HttpEndpoints[F] = (method: String, path: List[String]) =>
+      EphemeralEndpoints.route(engine.store, d)(method, path.mkString("/")).map(_.map { case (e, params) =>
+        HttpEndpoints.Match[F](e.path.specificity, HttpEndpoints.Priority.Ephemeral, req => serveEphemeral(e, params, req, path.mkString("/")))
+      })
+
+    triggerEndpoints :: deployments.map(ephemeralEndpoints).toList
   }
 }

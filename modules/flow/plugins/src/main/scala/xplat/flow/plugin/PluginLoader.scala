@@ -48,8 +48,13 @@ object PluginLoader {
       statuses: List[PluginStatus],
       entities: List[(String, EntityDef)] = Nil,
       triggers: List[TriggerSource[F]] = Nil,
-      perRun: List[Service[F]] = Nil
+      perRun: List[Service[F]] = Nil,
+      starts: List[Resource[F, Unit]] = Nil
   ) {
+
+    /** What the plugins run once all of them are installed (see [[FlowPlugin.Installed.start]]), in their order. */
+    def start(implicit F: cats.Applicative[F]): Resource[F, Unit] = starts.foldLeft(Resource.unit[F])(_ >> _)
+
     def failed: List[PluginStatus] = statuses.filter(_.state.isInstanceOf[State.Failed])
   }
 
@@ -62,7 +67,7 @@ object PluginLoader {
     * @param log
     *   gets what the processes of `process` plugins write to stderr, each line with the plugin's id in front.
     * @param builtins
-    *   the plugins of the server, installed first and in this order.
+    *   the plugins of the server, installed first: each after those it requires, and otherwise in this order.
     */
   def load[F[_]](
       settings: Settings,
@@ -74,7 +79,7 @@ object PluginLoader {
     val reserved = builtInConnectionKinds ++ builtins.flatMap(_.plugin.connectionKinds.map(_.kind))
     val start = Acc[F](Nil, Nil, Nil, Set.empty, builtInConnectionKinds, Nil, Map.empty, Nil)
     for {
-      afterBuiltins <- builtins.foldLeft(Resource.pure[F, Acc[F]](start))((acc, b) => acc.flatMap(a => builtin(b, context, a)))
+      afterBuiltins <- builtinsInOrder(builtins).foldLeft(Resource.pure[F, Acc[F]](start))((acc, b) => acc.flatMap(a => builtin(b, context, a)))
       dirs <- Resource.eval(F.blocking(subdirectories(settings.dir)))
       manifests <- Resource.eval(dirs.traverse(d => F.blocking(readManifest(d)).map(d -> _)))
       // Newest first, so that when two majors of a plugin declare the same kind of connection, the newest keeps it; and each one
@@ -85,7 +90,7 @@ object PluginLoader {
       results <- ordered.foldLeft(Resource.pure[F, Acc[F]](afterBuiltins)) { case (acc, (dir, manifest)) =>
         acc.flatMap(a => one(settings.dir, dir, manifest, context, reserved, builtinNames, log, a))
       }
-      loaded = Loaded(results.nodes, results.connectionKinds, results.statuses.reverse, results.entities, results.triggers, results.perRun)
+      loaded = Loaded(results.nodes, results.connectionKinds, results.statuses.reverse, results.entities, results.triggers, results.perRun, results.starts)
       _ <- Resource.eval(
         F.raiseError[Unit](new IllegalStateException(failures(loaded))).whenA(settings.strict && loaded.failed.nonEmpty)
       )
@@ -116,7 +121,7 @@ object PluginLoader {
           case None =>
             val manifest = PluginManifest(b.name, BuiltinVersion, BuiltinVersion, Transport.Jvm, requires = b.plugin.requires)
             val status = PluginStatus(b.name, Some(manifest), State.Loaded(kinds, conns.map(_.kind), entities.map(_.name), installed.triggers.map(_.kind).distinct), builtin = true)
-            publish(b.name, installed.services, context).flatMap {
+            (publish(b.name, installed.services, context) <* gather(context, nodes, conns, installed.triggers, installed.perRun, entities.map(b.name -> _))).flatMap {
               case Left(problem) => fail(problem)
               case Right(()) =>
                 Resource.pure[F, Acc[F]](
@@ -131,12 +136,29 @@ object PluginLoader {
                     acc.triggers ++ installed.triggers,
                     acc.perRun ++ installed.perRun,
                     acc.names + b.name,
-                    acc.exports ++ Option.when(b.plugin.exports.nonEmpty)(b.name -> PluginClassLoader.Export(b.name, b.plugin.exports, b.plugin.getClass.getClassLoader))
+                    acc.exports ++ Option.when(b.plugin.exports.nonEmpty)(b.name -> PluginClassLoader.Export(b.name, b.plugin.exports, b.plugin.getClass.getClassLoader)),
+                    acc.starts ++ installed.start
                   )
                 )
             }
         }
     }
+  }
+
+  /** Each built-in plugin after those it requires, keeping the order otherwise. Those that cannot be placed (a cycle, or one
+    * that requires a plugin that is not there) go at the end, where they fail.
+    */
+  private def builtinsInOrder(builtins: List[Builtin]): List[Builtin] = {
+    val present = builtins.map(_.name).toSet
+    @scala.annotation.tailrec
+    def go(rest: List[Builtin], placed: Set[String], out: List[Builtin]): List[Builtin] =
+      if (rest.isEmpty) out.reverse
+      else {
+        val (ready, waiting) = rest.partition(_.plugin.requires.forall(r => placed(r) || !present(r)))
+        if (ready.isEmpty) out.reverse ++ waiting
+        else go(waiting, placed ++ ready.map(_.name), ready.reverse ++ out)
+      }
+    go(builtins, Set.empty, Nil)
   }
 
   /** The version the built-in plugins show: the plugin API of the server, which they always match. */
@@ -156,7 +178,8 @@ object PluginLoader {
       triggers: List[TriggerSource[F]],
       perRun: List[Service[F]] = Nil,
       names: Set[String] = Set.empty,
-      exports: Map[String, PluginClassLoader.Export] = Map.empty
+      exports: Map[String, PluginClassLoader.Export] = Map.empty,
+      starts: List[Resource[F, Unit]] = Nil
   ) {
     def failed(status: PluginStatus): Acc[F] = copy(statuses = status :: statuses)
   }
@@ -201,6 +224,26 @@ object PluginLoader {
           }
     }
 
+  /** Puts what a plugin brings under the multiple keys of [[FlowKeys]], for the core plugins that gather it (the engine, the
+    * connections...), for as long as the plugins are installed. Nothing without a container.
+    */
+  private def gather[F[_]](
+      context: FlowPlugin.Context[F],
+      nodes: List[NodeType[F]],
+      conns: List[ConnectionKind],
+      triggers: List[TriggerSource[F]],
+      perRun: List[Service[F]],
+      entities: List[(String, EntityDef)]
+  )(implicit F: Async[F]): Resource[F, Unit] =
+    context.services.fold(Resource.unit[F]) { c =>
+      import xplat.di.Key.declare
+      val all: List[Service[F]] =
+        nodes.map(n => FlowKeys.Nodes[F].pure[F](n)) ++ conns.map(k => FlowKeys.ConnectionKinds.pure[F](k)) ++
+          triggers.map(t => FlowKeys.TriggerSources[F].pure[F](t)) ++ perRun.map(r => FlowKeys.PerRun[F].pure[F](r)) ++
+          entities.map(e => FlowKeys.PluginEntities.pure[F](e))
+      if (all.isEmpty) Resource.unit[F] else Resource.make(c.provide(all: _*))(_.remove).void
+    }
+
   private def one[F[_]](
       root: Path,
       dir: Path,
@@ -232,19 +275,19 @@ object PluginLoader {
               ProcessPlugin.load(dir, m, context.connections, line => log(s"[${m.id}] $line")).map { case (n, c, e) => (n, c, e, List.empty[TriggerSource[F]], FlowPlugin.Installed[F](Nil), None) }
           }
         val published = loaded.flatMap { case (nodes, conns, entities, triggers, installed, loader) =>
-          publish(m.name, installed.services, context).evalMap(r => F.fromEither(r.leftMap(Problem(_)))).as((nodes.map(rename(m, _)), conns, entities, triggers, installed.perRun, loader))
+          publish(m.name, installed.services, context).evalMap(r => F.fromEither(r.leftMap(Problem(_)))).as((nodes.map(rename(m, _)), conns, entities, triggers, installed.perRun, loader, installed.start))
         }
-        published.attempt.map {
-          case Left(e) => acc.failed(PluginStatus(rel, Some(m), State.Failed(reason(e)))).copy(ids = acc.ids + m.id)
-          case Right((nodes, conns, entities, triggers, perRun, loader)) =>
+        published.attempt.flatMap {
+          case Left(e) => Resource.pure[F, Acc[F]](acc.failed(PluginStatus(rel, Some(m), State.Failed(reason(e)))).copy(ids = acc.ids + m.id))
+          case Right((nodes, conns, entities, triggers, perRun, loader, start)) =>
             check(m, nodes, conns, builtIn).orElse(checkEntities(m.name, entities, acc.owners)) match {
-              case Some(problem) => acc.failed(PluginStatus(rel, Some(m), State.Failed(problem))).copy(ids = acc.ids + m.id)
+              case Some(problem) => Resource.pure[F, Acc[F]](acc.failed(PluginStatus(rel, Some(m), State.Failed(problem))).copy(ids = acc.ids + m.id))
               case None =>
                 // A kind of connection or an entity already declared by a newer major of the same plugin is not declared again.
                 val fresh = conns.filterNot(c => acc.taken.contains(c.kind))
                 val freshEntities = entities.filterNot(e => acc.owners.contains(e.name))
                 val status = PluginStatus(rel, Some(m), State.Loaded(nodes.map(_.descriptor.kind), conns.map(_.kind), entities.map(_.name), triggers.map(_.kind).distinct))
-                Acc(
+                gather(context, nodes, fresh, triggers, perRun, freshEntities.map(m.id -> _)).as(Acc(
                   acc.nodes ++ nodes,
                   acc.connectionKinds ++ fresh,
                   status :: acc.statuses,
@@ -256,8 +299,9 @@ object PluginLoader {
                   acc.perRun ++ perRun,
                   acc.names + m.name,
                   // The newest major exports (it is installed first).
-                  acc.exports ++ loader.filter(_ => m.exports.nonEmpty && !acc.exports.contains(m.name)).map(l => m.name -> PluginClassLoader.Export(m.name, m.exports, l))
-                )
+                  acc.exports ++ loader.filter(_ => m.exports.nonEmpty && !acc.exports.contains(m.name)).map(l => m.name -> PluginClassLoader.Export(m.name, m.exports, l)),
+                  acc.starts ++ start
+                ))
             }
         }
     }
@@ -283,7 +327,7 @@ object PluginLoader {
       plugins.flatMap(_.connectionKinds),
       plugins.flatMap(_.entities),
       installed.flatMap(_.triggers),
-      FlowPlugin.Installed[F](Nil, services = installed.flatMap(_.services), perRun = installed.flatMap(_.perRun)),
+      FlowPlugin.Installed[F](Nil, services = installed.flatMap(_.services), perRun = installed.flatMap(_.perRun), start = installed.flatMap(_.start).reduceOption(_ >> _)),
       Some(loader)
     )
 

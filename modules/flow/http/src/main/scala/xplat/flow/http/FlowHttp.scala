@@ -2,35 +2,21 @@ package xplat.flow.http
 
 import cats.effect.Async
 import cats.effect.std.Console
-import cats.syntax.semigroupk._
+import cats.syntax.all._
 import org.http4s.HttpRoutes
-import xplat.flow.engine.{Deployments, FlowEngine}
 
-/** All the routes of the flow module, over any `F`: the API under `/api`, the hooks of the triggers under `/hooks` (or the prefix given), and the UI.
-  * Whoever starts the server (see `flow-server`) only has to give them an HTTP server.
+/** What the HTTP server of the flow module answers: whatever the plugins installed in the container under
+  * [[HttpEndpoints.Routes]] (the `api` core plugin installs each group of the API and the hooks), and the UI after it.
   */
 object FlowHttp {
 
-  def routes[F[_]: Async: Console](
-      engine: FlowEngine[F],
-      triggers: TriggerRegistry[F],
-      connections: ConnectionStore[F],
-      secrets: SecretStore[F],
-      deployments: Deployments[F],
-      drafts: FlowDrafts[F],
-      clients: Option[xplat.flow.nodes.ClientPool[F]] = None,
-      plugins: io.circe.Json = io.circe.Json.arr(),
-      staticRoot: String = "/public",
-      entities: Option[EntityStore[F]] = None,
-      metrics: Option[MetricsRoutes.Sources[F]] = None,
-      tracing: Option[xplat.flow.engine.FlowTracing[F]] = None,
-      extra: Option[HttpRoutes[F]] = None,
-      hooksPrefix: String = HookRoutes.DefaultPrefix
-  ): HttpRoutes[F] =
-    ErrorHandler(
-      FlowRoutes(engine, deployments, drafts) <+> AdminRoutes(engine, triggers, connections, clients, plugins) <+>
-        entities.fold(HttpRoutes.empty[F])(EntityRoutes(engine, _)) <+>
-        BundleRoutes(new Bundle.Service[F](engine, triggers, connections, deployments, drafts, entities)) <+>
-        metrics.fold(HttpRoutes.empty[F])(MetricsRoutes(_)) <+> ServerRoutes(hooksPrefix) <+> HookRoutes(engine, triggers, secrets, tracing, hooksPrefix, Some(deployments)) <+> extra.getOrElse(HttpRoutes.empty[F]) <+> StaticRoutes(staticRoot)
-    )
+  /** Everything installed in `services` under [[HttpEndpoints.Routes]], in the order it was installed and as it is on each
+    * request, and the UI after it.
+    */
+  def installed[F[_]: Async: Console](services: xplat.di.Container[F], staticRoot: String = "/public"): HttpRoutes[F] = {
+    val live: HttpRoutes[F] = cats.data.Kleisli { (req: org.http4s.Request[F]) =>
+      cats.data.OptionT(services.get(HttpEndpoints.Routes[F]).flatMap(_.current).flatMap(rs => rs.foldLeft(HttpRoutes.empty[F])(_ <+> _).run(req).value))
+    }
+    ErrorHandler(live <+> StaticRoutes(staticRoot))
+  }
 }
